@@ -17,6 +17,11 @@ const saved = {};    // window id -> look before Tile Home changed it
 const tracked = {};
 const lifted = {};   // dialogs kept in front
 
+// KWin's own "drag to a screen edge" tiling would fight with the frame.
+const edges = {tile: options.electricBorderTiling, max: options.electricBorderMaximize};
+options.electricBorderTiling = false;
+options.electricBorderMaximize = false;
+
 function id(w) { return String(w.internalId); }
 function isHome(w) { return w && w.normalWindow && w.resourceClass === "Tile Home"; }
 function isApp(w) { return w && w.managed && w.pid > 0 && !w.popupWindow && w.normalWindow && !w.skipTaskbar && !w.transient && !isHome(w); }
@@ -36,7 +41,7 @@ function frame() {
 }
 
 function slotOf(w) { return split && w ? slots.findIndex(s => s && id(s) === id(w)) : -1; }
-function pending() { return split && !slots[1]; }
+function pending() { return split && (!slots[0] || !slots[1]); }
 
 function half(i) {
     const f = frame(), gap = Math.round(SPLIT_GAP * scale()), total = f.width - gap;
@@ -106,6 +111,34 @@ function raiseStage() {
     if (cur) workspace.raiseWindow(cur);
 }
 
+function startSplit(side) {
+    // The current app takes one side; the user picks the other one next.
+    delete big[curId];
+    floating();
+    split = true;
+    zoom = false;
+    sel = side;
+    slots = side === 0 ? [cur, null] : [null, cur];
+    raiseStage();
+    embed(cur);
+    layout();
+}
+
+// Dragging the only app on stage sideways puts it on that side.
+let dragFrom = 0, dragSide = -1;
+
+function dragTo(side) {
+    // The freed side shows the choices right away; dragging back takes it all back.
+    if (side === dragSide) return;
+    dragSide = side;
+    if (side < 0) endSplit();
+    else if (!split) startSplit(side);
+    else {
+        swap();
+        layout();
+    }
+}
+
 function toggleZoom() {
     if (!split || pending() || home || paused) return;
     if (big[id(slots[sel])]) { setBig(slots[sel], false); return; }
@@ -120,7 +153,7 @@ function toggleZoom() {
 function noteCursor() { hoverFrom = {x: workspace.cursorPos.x, y: workspace.cursorPos.y}; }
 
 function hover() {
-    if (!split || zoom || home || paused || !slots[1] || big[curId] || slots.some(w => w.move || w.resize)) return;
+    if (!split || zoom || home || paused || pending() || big[curId] || slots.some(w => w.move || w.resize)) return;
     const p = workspace.cursorPos;
     const i = slots.findIndex(w => { const g = w.frameGeometry; return p.x >= g.x && p.x < g.x + g.width && p.y >= g.y && p.y < g.y + g.height; });
     const entered = i !== hoverSlot;
@@ -187,7 +220,7 @@ function enter(w, force) {
         if (i < 0 && wasHome) endSplit();          // another app was chosen from home
         else {
             if (i < 0) {                           // a third app takes the place beside the current one
-                i = pending() ? 1 : 1 - sel;
+                i = pending() ? (slots[0] ? 1 : 0) : 1 - sel;
                 slots[i] = w;
             }
             sel = i;
@@ -273,7 +306,13 @@ function track(w) {
         } else if (w.maximizeMode !== 3 && big[k]) setBig(w, false);
         else embed(w);
     });
+    w.interactiveMoveResizeStarted.connect(() => { dragFrom = workspace.cursorPos.x; dragSide = -1; });
     w.interactiveMoveResizeStepped.connect(() => {
+        if (!paused && !home && w.move && id(w) === curId && (!split || dragSide >= 0)) {
+            const dx = workspace.cursorPos.x - dragFrom, far = 120 * scale();
+            dragTo(dx < -far ? 0 : dx > far ? 1 : -1);
+            return;
+        }
         // Dragging an app over to the other side makes the two trade places.
         if (paused || home || zoom || !split || pending() || !w.move) return;
         const i = slotOf(w);
@@ -286,6 +325,7 @@ function track(w) {
         }
     });
     w.interactiveMoveResizeFinished.connect(() => {
+        dragSide = -1;
         if (paused || !saved[id(w)]) return;
         embed(w);
         later(60, () => { if (!paused && saved[id(w)]) embed(w); });   // after KWin's edge snapping
@@ -403,19 +443,11 @@ function command(c) {
         }
     } else if (name === "split") {
         if (cur && !home && !split && !cur.fullScreen) {
-            delete big[curId];
-            floating();
-            split = true;
-            zoom = false;
-            sel = 0;
-            slots = [cur, null];
-            raiseStage();
-            embed(cur);
-            layout();
+            startSplit(0);
         }
     } else if (name === "unsplit") {
         if (split) {
-            const keep = zoom ? slots[sel] : slots[0];
+            const keep = zoom || pending() ? slots[sel] : slots[0];
             endSplit();
             if (!home) { enter(keep, true); workspace.activeWindow = keep; }
         }
@@ -432,6 +464,8 @@ function command(c) {
         for (const w of workspace.windowList()) if (w.minimizable) w.minimized = true;
         emit({ev: "desktop"});
     } else if (name === "quit") {
+        options.electricBorderTiling = edges.tile;
+        options.electricBorderMaximize = edges.max;
         paused = true;
         restoreAll();
         cover(false);

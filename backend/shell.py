@@ -103,8 +103,8 @@ def effect(method, name):
 
 def finish():
     effect("unloadEffect", "tile_home_motion")
-    if stretch:
-        effect("loadEffect", "maximize")
+    for name in paused:
+        effect("loadEffect", name)
     for name in ("tile-home-keys", "tile-home-float", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
@@ -150,10 +150,11 @@ def beat(_):
 glib.g_timeout_add(10000, beat, None)
 for extra in ("tile-home-keys", "tile-home-float"):
     scripting().unloadScript(extra)
-# KWin's own maximize animation would run on top of ours.
-stretch = bool(effect("isEffectLoaded", "maximize"))
-if stretch:
-    effect("unloadEffect", "maximize")
+# KWin's own animations would run on top of ours. The minimize ones could even get
+# stuck when a window is brought straight back, leaving it drawn at its old size.
+paused = [n for n in ("maximize", "squash", "magiclamp") if effect("isEffectLoaded", n)]
+for n in paused:
+    effect("unloadEffect", n)
 effect("loadEffect", "tile_home_motion")
 load("tile-home-shell", "shell.js")
 threading.Thread(target=read_stdin, daemon=True).start()

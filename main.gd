@@ -1211,6 +1211,9 @@ func arr_rect(a: Array) -> Rect2:
 func slot_rect(i: int) -> Rect2:
 	return arr_rect(split.full if split.zoom and split.sel == i else split.rects[i])
 
+func free_side() -> int:
+	return 0 if split.ids[0] == "" else 1
+
 func drop_pair() -> void:
 	choosing = false
 	for i in 2:
@@ -1242,6 +1245,12 @@ func sync_split(was := {}) -> void:
 		place(pair[i], arr_rect(split.rects[i]))
 	if split.pending:
 		mark.visible = false
+		if picker and picker.get_meta("side") != free_side():
+			close_picker()
+			for i in 2:
+				if pair[i] and split.ids[i] == "":
+					pair[i].queue_free()
+					pair[i] = null
 		if not picker and not choosing:
 			open_picker()
 		return
@@ -1269,8 +1278,9 @@ func close_picker() -> void:
 		picker = null
 
 func open_picker() -> void:
-	var r := arr_rect(split.rects[1])
+	var r := arr_rect(split.rects[free_side()])
 	picker = Control.new()
+	picker.set_meta("side", free_side())
 	picker.position = r.position
 	picker.size = r.size
 	pages.stage.add_child(picker)
@@ -1283,7 +1293,7 @@ func open_picker() -> void:
 	picker.add_child(l)
 	var choices := []
 	for w in windows:
-		if w.id != split.ids[0]:
+		if not w.id in split.ids:
 			choices.append([w.app, w.app.get("name", w.title), w.id])
 	for id in cfg.pins:
 		if by_id.has(id) and windows_of(id).is_empty():
@@ -1307,10 +1317,11 @@ func open_picker() -> void:
 func pick(it: Item, a: Dictionary, title: String, id: String) -> void:
 	var from := it.get_global_rect()
 	picker.visible = false       # stays allocated so that it is not opened again
-	pair[1] = make_card(a, title)
-	var c: Item = pair[1]
+	var side := free_side()
+	pair[side] = make_card(a, title)
+	var c: Item = pair[side]
 	var tw := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	fly(tw, c, from, arr_rect(split.rects[1]), 0.24)
+	fly(tw, c, from, arr_rect(split.rects[side]), 0.24)
 	bring_second(c, a, id)
 
 func bring_second(c: Item, a: Dictionary, id: String) -> void:
@@ -1433,7 +1444,13 @@ func leave_stage() -> void:
 	stage_n += 1
 	want_split = false
 	var leaving := []        # [card, rect]
-	if split.is_empty() or split.pending:
+	if not split.is_empty() and split.pending:
+		leaving.append([card, arr_rect(split.rects[1 - free_side()])])
+		card.visible = true
+		for i in 2:
+			if pair[i]:
+				pair[i].visible = false
+	elif split.is_empty():
 		leaving.append([card, Rect2(Vector2.ZERO, size) if bigs.get(stage_id, false) else stage_rect()])
 		card.visible = true
 		for i in 2:
