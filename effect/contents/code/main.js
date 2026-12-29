@@ -2,12 +2,14 @@
 // Loaded by shell.py while Tile Home runs. Apps grow out of the pressed tile, shrink back
 // into it, and move visibly whenever they are given a new place.
 //
-// Tile Home says where the tile is through its window title: "Tile Home >x,y,w,h,ms" while
+// Tile Home says where the tile is through its window title: "Tile Home >x,y,w,h,ms,blur" while
 // opening (where its own card is right now, and how long that still moves) and
-// "Tile Home <x,y,w,h,ms" while an app is showing (where to go back to). Positions are
+// "Tile Home <x,y,w,h,ms,blur" while an app is showing (where to go back to). Positions are
 // fractions of its window. Both sides use OutCubic: the rest of an OutCubic motion is
 // itself OutCubic, so joining halfway stays in step.
 const MOVE = 260, SWAP = 200;
+const blurIn = effect.addFragmentShader(Effect.MapTexture, "motion.frag");
+const blurOut = effect.addFragmentShader(Effect.MapTexture, "motion.frag");
 let above = null;         // apps in front of Tile Home
 
 function isHome(w) { return w.normalWindow && w.windowClass.indexOf("Tile Home") >= 0; }
@@ -22,7 +24,7 @@ function told(sign) {
     const h = homeWindow(), m = h && / ([<>])([-\d.,]+)/.exec(h.caption);
     if (!m || m[1] !== sign) return null;
     const v = m[2].split(",").map(Number), g = h.geometry;
-    return {x: g.x + v[0] * g.width, y: g.y + v[1] * g.height, width: v[2] * g.width, height: v[3] * g.height, ms: v[4]};
+    return {x: g.x + v[0] * g.width, y: g.y + v[1] * g.height, width: v[2] * g.width, height: v[3] * g.height, ms: v[4], blur: v[5] || 0};
 }
 
 function inset(g, k) {
@@ -35,6 +37,17 @@ function travel(w, from, to, ms) {
     return animate({window: w, duration: animationTime(ms), curve: QEasingCurve.OutCubic, animations: [
         {type: Effect.Size, from: {value1: from.width, value2: from.height}, to: {value1: to.width, value2: to.height}},
         {type: Effect.Translation, from: at(from), to: at(to)}]});
+}
+
+function smear(w, shader, small, amount, ms) {
+    // Motion blur between a small place and the window's own. OutCubic slows down as OutQuad.
+    if (!shader || !(amount > 0)) return null;
+    const g = w.geometry, e = w.expandedGeometry;
+    const still = (a, as, b, bs) => Math.abs(as - bs) < 1 ? a + as / 2 : a + as * (b - a) / (as - bs);
+    const x = still(g.x, g.width, small.x, small.width), y = still(g.y, g.height, small.y, small.height);
+    effect.setUniform(shader, "focus", [(x - e.x) / e.width, 1 - (y - e.y) / e.height]);
+    return animate({window: w, duration: animationTime(ms), animations: [
+        {type: Effect.ShaderUniform, fragmentShader: shader, uniform: "amount", from: amount, to: 0, curve: QEasingCurve.OutQuad}]});
 }
 
 function fade(w, from, to, ms, curve) {
@@ -50,13 +63,14 @@ function enter(w) {
         return;
     }
     landed(w);
-    clear(w, ["thMove", "thFade", "thIn", "thShow"]);
+    clear(w, ["thMove", "thFade", "thIn", "thShow", "thBlur"]);
     const t = told(">"), g = w.geometry, cx = t ? t.x + t.width / 2 : 0;
     const r = t && cx > g.x && cx < g.x + g.width ? t : null;      // of a pair, only one is meant
     if (r) {
         const ms = Math.max(160, r.ms);
         w.thIn = travel(w, r, w.geometry, ms);
         w.thShow = fade(w, 0, 1, ms * 0.6);
+        w.thBlur = smear(w, blurIn, r, r.blur, ms);
     } else {
         w.thIn = travel(w, inset(w.geometry, 0.97), w.geometry, SWAP);
         w.thShow = fade(w, 0, 1, SWAP * 0.7);
@@ -67,9 +81,10 @@ function leave(w, swapped, alone) {
     // Back to its tile, or, when another app took over, fade in place on top of that one.
     w.thLeft = Date.now();
     effects.setElevatedWindow(w, true);
-    clear(w, ["thOut", "thGone"]);
+    clear(w, ["thOut", "thGone", "thBlur"]);
     const r = swapped || !alone ? null : told("<"), ms = r ? r.ms : SWAP;
     w.thOut = travel(w, w.geometry, swapped ? w.geometry : r || inset(w.geometry, 0.94), ms);
+    if (r) w.thBlur = smear(w, blurOut, r, r.blur, ms);
     w.thOutEnd = Date.now() + animationTime(ms);
     w.thGone = set({window: w, duration: animationTime(ms * (swapped ? 1 : 0.6)), animations: [
         {type: Effect.Opacity, from: 1, to: 0, curve: QEasingCurve.Linear}]});
@@ -78,7 +93,7 @@ function leave(w, swapped, alone) {
 function landed(w) {
     if (!w.thOut && !w.thGone) return;
     effects.setElevatedWindow(w, false);
-    clear(w, ["thOut", "thGone"]);
+    clear(w, ["thOut", "thGone", "thBlur"]);
 }
 
 function restack() {
@@ -135,10 +150,11 @@ function reveal(w) {
 function closed(w) {
     if (!above || above.indexOf(w) < 0 || w.fullScreen || !w.visible || w.thHide) return;
     effect.grab(w, Effect.WindowClosedGrabRole);
-    clear(w, ["thMove", "thFade", "thIn", "thShow", "thOut", "thGone"]);
+    clear(w, ["thMove", "thFade", "thIn", "thShow", "thOut", "thGone", "thBlur"]);
     effects.setElevatedWindow(w, true);
     const r = above.length > 1 ? null : told("<"), ms = r ? r.ms : SWAP;
     w.thOut = travel(w, w.geometry, r || inset(w.geometry, 0.94), ms);
+    if (r) smear(w, blurOut, r, r.blur, ms);
     w.thOutEnd = Date.now() + animationTime(ms);
     fade(w, 1, 0, ms, QEasingCurve.OutQuad);
 }

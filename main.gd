@@ -16,7 +16,7 @@ const MARGIN := 120.0
 
 var col: Dictionary = LIGHT
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, pins = []}
 var cfg_path := ""
 var backend := ""
 var apps := []
@@ -1021,6 +1021,10 @@ func show_cat(i: int) -> void:
 				save()
 				send_pad()
 				cmd("buzz:ok"))
+			var mb := add_row("動きのぼかし", "slider", cfg.blur, "アプリを開いたり戻ったりするときの残像。0%で使いません")
+			mb.adjusted.connect(func(v):
+				cfg.blur = v
+				save())
 			add_row("カーソル操作", "value", "左スティックを押し込むと切り替え")
 			var path := OS.get_environment("HOME") + "/.config/autostart/tile-home.desktop"
 			var a := add_row("ログインしたら自動で開く", "toggle", FileAccess.file_exists(path))
@@ -1457,7 +1461,7 @@ func card_rect(r: Rect2) -> void:
 
 func tell(sign: String, r: Rect2, sec: float) -> void:
 	# The KWin effect reads this to move the app's window along with our card (effect/).
-	DisplayServer.window_set_title("Tile Home %s%.4f,%.4f,%.4f,%.4f,%d" % [sign, r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y, int(sec * 1000)])
+	DisplayServer.window_set_title("Tile Home %s%.4f,%.4f,%.4f,%.4f,%d,%.3f" % [sign, r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y, int(sec * 1000), blur_amount()])
 
 func tile_of(a: Dictionary) -> Item:
 	for t in tiles:
@@ -1480,8 +1484,36 @@ func idle_rate() -> void:
 	if n == idle_n and not active and not dividing:
 		OS.low_processor_usage_mode_sleep_usec = 30000 if page == "stage" and not stage_full else 100000
 
+func blur_amount() -> float:
+	return cfg.blur / 100.0 * 0.25
+
+func smear(c: Item, from: Rect2, to: Rect2, time: float) -> void:
+	# Motion blur while a card flies. It has its own tween, so it always ends sharp.
+	if blur_amount() <= 0 or c.get_parent() is CanvasGroup:
+		return
+	var still := func(a: float, w: float, b: float, v: float) -> float:
+		return a + w / 2 if absf(w - v) < 1 else a + w * (b - a) / (w - v)
+	var g := CanvasGroup.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://motion.gdshader")
+	mat.set_shader_parameter("focus", Vector2(still.call(from.position.x, from.size.x, to.position.x, to.size.x), still.call(from.position.y, from.size.y, to.position.y, to.size.y)) / size)
+	g.material = mat
+	var home := c.get_parent()
+	home.add_child(g)
+	home.move_child(g, c.get_index())
+	c.reparent(g, false)
+	var tw := g.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_method(func(v: float): mat.set_shader_parameter("amount", v), blur_amount(), 0.0, time)
+	tw.tween_callback(func():
+		if is_instance_valid(c) and c.get_parent() == g:
+			var at := g.get_index()
+			c.reparent(home, false)
+			home.move_child(c, at)
+		g.queue_free())
+
 func fly(tw: Tween, c: Item, from: Rect2, to: Rect2, time: float) -> void:
 	place(c, from)
+	smear(c, from, to, time)
 	tw.tween_method(func(k: float): if is_instance_valid(c): place(c, Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, time)
 
 # --- two apps side by side
