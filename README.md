@@ -50,3 +50,9 @@
 - `effect/` のKWinエフェクトがアプリの画面を動かし、`main.gd` のカード (`fly`) と同じ曲線・同じ時間 (`FLY`) で重ねる。
 - 位置はTile Homeのウィンドウ名で渡す: `Tile Home >x,y,w,h,ms`（開くとき: カードの今の位置と残り時間）、`Tile Home <…`（戻り先のタイル）。値は画面に対する割合。
 - 新しいアプリは、枠の大きさで描き直すまで（最長0.6秒）見せない。
+
+## Superキー
+
+- 起動中だけKDEのSuper系ショートカットを外し、Tile Homeのものを割り当てる（`backend/supers.py`、動作は `backend/super.js`）。一覧は「設定 → キーボード」。
+- KDEの元の割り当ては `~/.config/tile-home/kde-shortcuts.json` に控え、終了時に戻す。強制終了で戻らなかったときは `/usr/bin/python3 ~/.local/share/tile-home/supers.py`。
+- 画面ロック、スクリーンショット、Super+Tab、ウィンドウの強制終了はKDEのまま。

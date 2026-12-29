@@ -1,0 +1,86 @@
+"""The Super key belongs to Tile Home while it runs; KDE gets its shortcuts back afterwards."""
+import json
+import os
+
+import dbus
+
+META = 0x10000000
+KEY_META = 0x01000022             # Super pressed on its own
+SAVED = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "tile-home/kde-shortcuts.json")
+LEFT, UP, RIGHT, DOWN = 0x01000012, 0x01000013, 0x01000014, 0x01000015
+# action name in super.js: key
+OURS = {"TileHomeSuper": KEY_META, "TileHomeClose": META | ord("Q"), "TileHomeFiles": META | ord("E"),
+        "TileHomePhotos": META | ord("P"), "TileHomeApps": META | ord("A"), "TileHomeSettings": META | ord("I"),
+        "TileHomePair": META | ord("W"), "TileHomeLeft": META | LEFT, "TileHomeRight": META | RIGHT,
+        "TileHomeMax": META | UP, "TileHomeDown": META | DOWN,
+        **{f"TileHomeTile{n}": META | ord(str(n)) for n in range(1, 10)}}
+
+
+def uses_super(k):
+    return bool(k & META) or k == KEY_META
+
+
+def stays(component, action):
+    """Locking, screenshots, switching windows, and the ways out of a stuck app."""
+    return (component in ("ksmserver", "kmix", "org.kde.screenreader.desktop", "org.kde.touchpadshortcuts.desktop",
+                          "tile-home.desktop")
+            or (component == "org.kde.spectacle.desktop" and not action.startswith("Record"))
+            or (component == "kwin" and (action.startswith(("TileHome", "Walk Through Windows"))
+                                         or action in ("Kill Window", "disableInputCapture"))))
+
+
+class Supers:
+    def __init__(self, bus):
+        self.bus = bus
+
+    def iface(self, path, name):
+        return dbus.Interface(self.bus.get_object("org.kde.kglobalaccel", path, introspect=False), "org.kde." + name)
+
+    def actions(self):
+        for p in self.iface("/kglobalaccel", "KGlobalAccel").allComponents(timeout=3):
+            for i in self.iface(p, "kglobalaccel.Component").allShortcutInfos(timeout=3):
+                yield [str(i[2]), str(i[0]), str(i[3]), str(i[1])], [int(k) for k in i[6]]
+
+    def put(self, action, keys):
+        self.iface("/kglobalaccel", "KGlobalAccel").setForeignShortcutKeys(
+            dbus.Array(action, signature="s"),
+            dbus.Array([dbus.Struct([dbus.Array([k, 0, 0, 0], signature="i")]) for k in keys], signature="(ai)"),
+            timeout=3)
+
+    def saved(self):
+        try:
+            with open(SAVED) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return []
+
+    def take(self):
+        """Free the Super key, noting what was there. Safe to call again; returns False until super.js is ready."""
+        saved, now = self.saved(), list(self.actions())
+        known = {(a[0], a[1]) for a, _ in saved}
+        mine = [a for a, _ in now if a[0] == "kwin" and a[1] in OURS]
+        found = [(a, keys) for a, keys in now if any(map(uses_super, keys)) and not stays(a[0], a[1])]
+        new = [[a, keys] for a, keys in found if (a[0], a[1]) not in known]
+        if new:
+            os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+            with open(SAVED + ".new", "w") as f:
+                json.dump(saved + new, f, ensure_ascii=False, indent=1)
+            os.replace(SAVED + ".new", SAVED)
+        for a, keys in found:
+            self.put(a, [k for k in keys if not uses_super(k)])
+        for a in mine:
+            self.put(a, [OURS[a[1]]])
+        return len(mine) == len(OURS)
+
+    def give_back(self):
+        for a, keys in list(self.actions()):
+            if a[0] == "kwin" and a[1] in OURS and keys:
+                self.put(a, [])
+        for a, keys in self.saved():
+            self.put(a, keys)
+        if os.path.exists(SAVED):
+            os.remove(SAVED)
+
+
+if __name__ == "__main__":        # used by uninstall.sh, or by hand after a crash
+    Supers(dbus.SessionBus()).give_back()

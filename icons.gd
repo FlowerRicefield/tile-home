@@ -21,6 +21,7 @@ const P := {
 	"offline": '<circle cx="12" cy="12" r="8.500"/><path d="M6 6l12 12"/>',
 	"bluetooth": '<path d="M7 7.500l10 9L12 21V3l5 4.500-10 9"/>',
 	"home": '<path d="M4 11l8-7 8 7v8.500h-5.500V14h-5v5.500H4z"/>',
+	"keyboard": '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6.500 9.500v.1M10 9.500v.1M14 9.500v.1M17.500 9.500v.1M6.500 12v.1M17.500 12v.1M8.500 15h7"/>',
 	"info": '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5.500M12 7.500v.1"/>',
 }
 static var cache := {}

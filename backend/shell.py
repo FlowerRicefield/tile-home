@@ -18,6 +18,7 @@ import dbus.service
 
 import notes
 import pad
+import supers
 import th
 
 NAME = "org.tilehome.Shell"
@@ -60,6 +61,17 @@ class Shell(dbus.service.Object):
             if self.front is None and not self.away:
                 return            # home is already in front
             cmd = "home"
+        if cmd.startswith("page:"):
+            say(json.dumps({"ev": "page", "page": cmd[5:]}))
+            if self.front is None and not self.away:
+                return
+            cmd = "home"
+        if cmd.startswith("tile:"):
+            say(json.dumps({"ev": "tile", "n": int(cmd[5:])}))
+            return
+        if cmd.startswith("super:"):
+            super_key(cmd[6:] == "1")
+            return
         if cmd.startswith("buzz:"):
             pads.buzz(cmd[5:])
             return
@@ -332,7 +344,44 @@ def effect(method, name):
         return False
 
 
+def super_key(on):
+    """Hand the Super key to Tile Home, or back to KDE."""
+    global super_on
+    super_on = on
+    if on:
+        mode("tile-home-super", "super.js", True)
+        super_take(20)
+        return
+    try:
+        superkeys.give_back()
+    except dbus.DBusException:
+        pass
+    mode("tile-home-super", "super.js", False)
+
+
+def super_take(tries):
+    def go(_):
+        if super_on:
+            try:
+                ready = superkeys.take()
+            except dbus.DBusException:
+                ready = False
+            if not ready and tries > 1:
+                super_take(tries - 1)
+        return 0
+    after(200, go)
+
+
+def after(ms, fn):
+    f = CB(fn)
+    keep_timers.append(f)
+    del keep_timers[:-50]
+    glib.g_timeout_add(ms, f, None)
+
+
 def finish():
+    if super_on:
+        super_key(False)
     effect("unloadEffect", "tile_home_motion")
     for name in paused:
         effect("loadEffect", name)
@@ -366,12 +415,15 @@ def read_stdin():
 
 
 keep = []
+keep_timers = []
+super_on = False
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 dbus.mainloop.glib.threads_init()
 bus = dbus.SessionBus()
 pads = pad.Pads(pad_event)
 shell = Shell(bus)
 center = Center(bus)
+superkeys = supers.Supers(bus)
 
 @CB
 def beat(_):
@@ -394,5 +446,7 @@ load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
 load("tile-home-osd", "osd.qml")
 pads.start()
+# Plasma registers its shortcuts whenever it starts, which at login may be after us.
+bus.watch_name_owner("org.kde.plasmashell", lambda o: o and after(6000, lambda _: super_take(1) or 0))
 threading.Thread(target=read_stdin, daemon=True).start()
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))

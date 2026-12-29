@@ -6,13 +6,17 @@ const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2
 const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
 const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
 const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
-const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"]]
+const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
+const KEYS := [["Super", "ホーム（もう一度で開いているアプリ）"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
+	["Super + E", "ファイル"], ["Super + P", "写真"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + Q", "アプリを閉じる"],
+	["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
+	["Super + Tab", "アプリの切り替え"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
 const TILE := 360.0
 const MARGIN := 120.0
 
 var col: Dictionary = LIGHT
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, pins = []}
 var cfg_path := ""
 var backend := ""
 var apps := []
@@ -678,6 +682,28 @@ func mark_running() -> void:
 			n.badge = windows.size()
 			n.queue_redraw()
 
+func open_tile(i: int) -> void:
+	# Super+1 to 9, from anywhere.
+	if i >= tiles.size() or tiles[i].data.get("id", "") == "":
+		return
+	var a: Dictionary = tiles[i].data
+	var open_ids := windows_of(a.id)
+	if page == "stage" and open_ids.size():
+		if not stage_id in open_ids:
+			cmd("activate:" + open_ids[0])
+		return
+	if page != "home" or not active:
+		cmd("home")
+		if page == "stage":
+			leave_stage(false)
+		elif page != "home":
+			go("home")
+		await get_tree().create_timer(FLY).timeout
+	if page == "home" and is_instance_valid(tiles[i]):
+		quiet = true
+		tiles[i].grab_focus()
+		launch(a)
+
 func windows_of(app_id: String) -> Array:
 	return windows.filter(func(w): return w.app.get("id", "") == app_id).map(func(w): return w.id)
 
@@ -928,6 +954,15 @@ func show_cat(i: int) -> void:
 				add_row("CPU", "value", d.cpu)
 				add_row("GPU", "value", d.gpu)
 				add_row("パソコンの名前", "value", d.hostname))
+		6:
+			var u := add_row("SuperキーをTile Homeで使う", "toggle", cfg.superkey, "オフにするとKDEのショートカットに戻ります")
+			u.pressed.connect(func():
+				cfg.superkey = not cfg.superkey
+				upd(u, cfg.superkey)
+				save()
+				cmd("super:%d" % int(cfg.superkey)))
+			for r in KEYS:
+				add_row(r[0], "value", r[1])
 
 func add_row(t: String, control := "", value: Variant = "", sub := "") -> Item:
 	var r := Item.new(self, "row", t)
@@ -1169,6 +1204,8 @@ func start_shell() -> void:
 			if e is Dictionary:
 				on_shell.call_deferred(e))
 	send_pad()
+	if cfg.superkey:
+		cmd("super:1")
 
 func cmd(c: String) -> void:
 	if pipe:
@@ -1235,6 +1272,15 @@ func on_shell(e: Dictionary) -> void:
 					leave_stage(false)
 				go("tasks")
 				task_focus = ""
+		"page":
+			if page == e.page and active:
+				go("home")
+			else:
+				if page == "stage":
+					leave_stage(false)
+				go(e.page)
+		"tile":
+			open_tile(int(e.n) - 1)
 		"settings":
 			if page == "stage":
 				leave_stage(false)

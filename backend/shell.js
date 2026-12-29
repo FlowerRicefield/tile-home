@@ -452,6 +452,15 @@ function command(c) {
         if (w) w.closeWindow();
     } else if (name === "max") {
         if (cur && !home && !cur.fullScreen) setBig(cur, !big[curId]);
+    } else if (name === "down") {
+        if (cur && !home && !cur.fullScreen && big[curId]) setBig(cur, false); else goHome();
+    } else if (name === "pair") {
+        if (!home) command(split ? "unsplit" : "split");
+    } else if (name === "side") {
+        const side = Number(arg);
+        if (!cur || home || cur.fullScreen) return;
+        if (!split) startSplit(side);
+        else if (!zoom && sel !== side) { swap(); slots.forEach(w => w && embed(w)); layout(); }
     } else if (name === "min") {
         goHome();
     } else if (name === "closecur") {
