@@ -7,9 +7,10 @@
 // "Tile Home <x,y,w,h,ms,blur" while an app is showing (where to go back to). Positions are
 // fractions of its window. Both sides use OutCubic: the rest of an OutCubic motion is
 // itself OutCubic, so joining halfway stays in step.
-const MOVE = 260, SWAP = 200;
-const blurIn = effect.addFragmentShader(Effect.MapTexture, "motion.frag");
-const blurOut = effect.addFragmentShader(Effect.MapTexture, "motion.frag");
+const MOVE = 260, SWAP = 200, TURN = 260;
+// Several windows can move at once and each needs its own uniforms.
+const shaders = [0, 1, 2, 3].map(() => effect.addFragmentShader(Effect.MapTexture, "motion.frag"));
+let turn = 0;
 let above = null;         // apps in front of Tile Home
 
 function isHome(w) { return w.normalWindow && w.windowClass.indexOf("Tile Home") >= 0; }
@@ -39,15 +40,29 @@ function travel(w, from, to, ms) {
         {type: Effect.Translation, from: at(from), to: at(to)}]});
 }
 
-function smear(w, shader, small, amount, ms) {
-    // Motion blur between a small place and the window's own. OutCubic slows down as OutQuad.
-    if (!shader || !(amount > 0)) return null;
-    const g = w.geometry, e = w.expandedGeometry;
-    const still = (a, as, b, bs) => Math.abs(as - bs) < 1 ? a + as / 2 : a + as * (b - a) / (as - bs);
-    const x = still(g.x, g.width, small.x, small.width), y = still(g.y, g.height, small.y, small.height);
-    effect.setUniform(shader, "focus", [(x - e.x) / e.width, 1 - (y - e.y) / e.height]);
+function shutter() {
+    // How long the "camera" stays open, in ms. The last number of the title; 0 while the user drags.
+    const h = homeWindow(), m = h && / [<>].*,([\d.]+)$/.exec(h.caption);
+    return m ? Number(m[1]) : 0;
+}
+
+function smear(w, from, to, ms, open) {
+    // Motion blur for travel(w, from, to, ms). OutCubic starts at three times its average speed
+    // and slows down as OutQuad.
+    const shader = shaders[turn], g = w.geometry, e = w.expandedGeometry;
+    if (!shader || !(open > 0)) return null;
+    turn = (turn + 1) % shaders.length;
+    const sx = (to.width - from.width) / g.width, sy = (to.height - from.height) / g.height;
+    const bx = (to.x - from.x + (e.x - g.x) * sx) / e.width, by = (to.y - from.y + (e.y - g.y) * sy) / e.height;
+    effect.setUniform(shader, "base", [bx, -(by + sy)]);      // the texture runs bottom to top
+    effect.setUniform(shader, "slope", [sx, sy]);
     return animate({window: w, duration: animationTime(ms), animations: [
-        {type: Effect.ShaderUniform, fragmentShader: shader, uniform: "amount", from: amount, to: 0, curve: QEasingCurve.OutQuad}]});
+        {type: Effect.ShaderUniform, fragmentShader: shader, uniform: "amount", from: 3 * open / ms, to: 0, curve: QEasingCurve.OutQuad}]});
+}
+
+function shifted(g, part) {
+    // Aside by a part of its width, for apps taking turns.
+    return {x: g.x + Math.min(130, g.width * 0.07) * part, y: g.y, width: g.width, height: g.height};
 }
 
 function fade(w, from, to, ms, curve) {
@@ -70,7 +85,7 @@ function enter(w) {
         const ms = Math.max(160, r.ms);
         w.thIn = travel(w, r, w.geometry, ms);
         w.thShow = fade(w, 0, 1, ms * 0.6);
-        w.thBlur = smear(w, blurIn, r, r.blur, ms);
+        w.thBlur = smear(w, r, w.geometry, ms, r.blur);
     } else {
         w.thIn = travel(w, inset(w.geometry, 0.97), w.geometry, SWAP);
         w.thShow = fade(w, 0, 1, SWAP * 0.7);
@@ -82,9 +97,10 @@ function leave(w, swapped, alone) {
     w.thLeft = Date.now();
     effects.setElevatedWindow(w, true);
     clear(w, ["thOut", "thGone", "thBlur"]);
-    const r = swapped || !alone ? null : told("<"), ms = r ? r.ms : SWAP;
-    w.thOut = travel(w, w.geometry, swapped ? w.geometry : r || inset(w.geometry, 0.94), ms);
-    if (r) w.thBlur = smear(w, blurOut, r, r.blur, ms);
+    const r = swapped || !alone ? null : told("<"), ms = r ? r.ms : swapped ? TURN : SWAP;
+    const to = swapped ? shifted(w.geometry, -1) : r || inset(w.geometry, 0.94);
+    w.thOut = travel(w, w.geometry, to, ms);
+    w.thBlur = smear(w, w.geometry, to, ms, shutter());
     w.thOutEnd = Date.now() + animationTime(ms);
     w.thGone = set({window: w, duration: animationTime(ms * (swapped ? 1 : 0.6)), animations: [
         {type: Effect.Opacity, from: 1, to: 0, curve: QEasingCurve.Linear}]});
@@ -109,7 +125,12 @@ function restack() {
     for (const w of now) {
         if (was.indexOf(w) >= 0 || w.fullScreen || !w.visible || w.thHide || Date.now() - w.thSince < 500) continue;
         const gone = order.filter(o => o !== w && o.thOut && Date.now() - o.thLeft < 40);
-        if (was.length || gone.length) landed(w);      // the other app fades away on top of this one
+        if (was.length || gone.length) {               // the other app fades away on top of this one
+            landed(w);
+            clear(w, ["thMove", "thFade", "thIn", "thShow", "thBlur"]);
+            w.thIn = travel(w, shifted(w.geometry, 1), w.geometry, TURN);
+            w.thBlur = smear(w, shifted(w.geometry, 1), w.geometry, TURN, shutter());
+        }
         else enter(w);
         for (const o of gone) leave(o, true);
     }
@@ -154,7 +175,7 @@ function closed(w) {
     effects.setElevatedWindow(w, true);
     const r = above.length > 1 ? null : told("<"), ms = r ? r.ms : SWAP;
     w.thOut = travel(w, w.geometry, r || inset(w.geometry, 0.94), ms);
-    if (r) smear(w, blurOut, r, r.blur, ms);
+    smear(w, w.geometry, r || inset(w.geometry, 0.94), ms, shutter());
     w.thOutEnd = Date.now() + animationTime(ms);
     fade(w, 1, 0, ms, QEasingCurve.OutQuad);
 }
@@ -167,10 +188,11 @@ function changed(w, old) {
     const now = w.geometry;
     const jump = Math.abs(now.width - old.width) + Math.abs(now.height - old.height) + Math.abs(now.x - old.x) + Math.abs(now.y - old.y);
     if (jump < 60 || homeWindow()?.caption.indexOf(" |") > 0) return;     // clients rounding their size, or the user dragging
-    clear(w, ["thMove", "thFade", "thIn"]);
+    clear(w, ["thMove", "thFade", "thIn", "thBlur"]);
     w.thFade = animate({window: w, duration: animationTime(MOVE), animations: [
         {type: Effect.CrossFadePrevious, from: 0.0, to: 1.0, curve: QEasingCurve.OutCubic}]});
     w.thMove = travel(w, old, now, MOVE);
+    w.thBlur = smear(w, old, now, MOVE, shutter());
 }
 
 function ended(w) {

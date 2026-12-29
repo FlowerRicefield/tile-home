@@ -79,6 +79,8 @@ var pending := {}
 var quiet := true
 var pad_side := ""          # "<" or ">": the hand that should feel the current move
 var idle_n := 0
+var row_blur: ColorRect      # covers the tiles while they scroll
+var row_blur_tween: Tween
 var dividing := false
 var tasks_tab := 0           # 0: apps with a window, 1: apps without one
 var task_tabs: Array[Item] = []
@@ -466,6 +468,7 @@ func scroll_row(it: Item) -> void:
 		x += MARGIN - l
 	elif l + TILE > size.x - MARGIN:
 		x -= l + TILE - (size.x - MARGIN)
+	smear_row(x - row.position.x, 0.18)
 	create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT).tween_property(row, "position:x", x, 0.18)
 
 # ------------------------------------------------------------ pages
@@ -548,6 +551,14 @@ func build_home() -> void:
 	for t in tiles:
 		t.focus_neighbor_bottom = t.get_path_to(navs[0])
 		t.focus_neighbor_top = NodePath(".")
+	row_blur = ColorRect.new()
+	row_blur.mouse_filter = MOUSE_FILTER_IGNORE
+	row_blur.visible = false
+	row_blur.z_index = 2         # the focused tile is at 1
+	row_blur.material = ShaderMaterial.new()
+	row_blur.material.shader = preload("res://row.gdshader")
+	pages.home.add_child(row_blur)
+	pages.home.move_child(row_blur, row.get_index() + 1)
 	last_tile = tiles[0]
 	mark_running()
 	layout()
@@ -1461,7 +1472,7 @@ func card_rect(r: Rect2) -> void:
 
 func tell(sign: String, r: Rect2, sec: float) -> void:
 	# The KWin effect reads this to move the app's window along with our card (effect/).
-	DisplayServer.window_set_title("Tile Home %s%.4f,%.4f,%.4f,%.4f,%d,%.3f" % [sign, r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y, int(sec * 1000), blur_amount()])
+	DisplayServer.window_set_title("Tile Home %s%.4f,%.4f,%.4f,%.4f,%d,%.3f" % [sign, r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y, int(sec * 1000), shutter() * 1000])
 
 func tile_of(a: Dictionary) -> Item:
 	for t in tiles:
@@ -1484,8 +1495,28 @@ func idle_rate() -> void:
 	if n == idle_n and not active and not dividing:
 		OS.low_processor_usage_mode_sleep_usec = 30000 if page == "stage" and not stage_full else 100000
 
+func shutter() -> float:
+	# How long the "camera" stays open, in seconds: motion blur is speed times this.
+	return cfg.blur / 100.0 * 0.033
+
 func blur_amount() -> float:
-	return cfg.blur / 100.0 * 0.25
+	return shutter() * 7.5
+
+func smear_row(dist: float, time: float) -> void:
+	if row_blur_tween:
+		row_blur_tween.kill()
+	if cfg.blur <= 0 or absf(dist) < 20 or not row_blur:
+		if row_blur:
+			row_blur.visible = false
+		return
+	var mat: ShaderMaterial = row_blur.material
+	row_blur.position = Vector2(0, row.position.y - 60)
+	row_blur.size = Vector2(size.x, TILE + 160)
+	row_blur.visible = true
+	# An ease-out (quad) move starts at twice its average speed and slows down evenly.
+	row_blur_tween = row_blur.create_tween()
+	row_blur_tween.tween_method(func(v: float): mat.set_shader_parameter("amount", v), 2 * dist / time * shutter() / size.x, 0.0, time)
+	row_blur_tween.tween_callback(func(): row_blur.visible = false)
 
 func smear(c: Item, from: Rect2, to: Rect2, time: float) -> void:
 	# Motion blur while a card flies. It has its own tween, so it always ends sharp.
