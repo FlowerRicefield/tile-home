@@ -21,6 +21,9 @@ var control := ""             # row: "" toggle slider radio value link
 var value: Variant = ""
 var selected := false
 var danger := false
+var running := false
+var badge := 0
+signal closed
 var data := {}
 var pulse := 0.0
 var art: ColorRect
@@ -80,6 +83,9 @@ func _gui_input(e: InputEvent) -> void:
 				dragging = e.pressed
 				if e.pressed:
 					_drag(e.position.x)
+			elif kind == "task" and close_rect().has_point(e.position):
+				if not e.pressed:
+					closed.emit()
 			elif not e.pressed and Rect2(Vector2.ZERO, size).has_point(e.position):
 				_press()
 			accept_event()
@@ -92,6 +98,9 @@ func _gui_input(e: InputEvent) -> void:
 	elif control == "slider" and (e.is_action_pressed("ui_left", true) or e.is_action_pressed("ui_right", true)):
 		set_value(int(value) + (-5 if e.is_action("ui_left") else 5))
 		accept_event()
+
+func close_rect() -> Rect2:
+	return Rect2(size.x - 68, 8, 60, 60)
 
 func _press() -> void:
 	main.sound("ok")
@@ -160,6 +169,8 @@ func _draw() -> void:
 					text(BOLD, title.left(1), full, 140, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
 			elif logo:
 				fit(logo, full.grow(-size.x * 0.12))
+			if running:
+				box(Rect2(size.x / 2 - 32, size.y + 22, 64, 8), C.accent, 4)
 			if foc:
 				ring(full, 28)
 				text(BOLD, title, Rect2(0, -76, 640, 44), 32, C.accent)
@@ -167,6 +178,10 @@ func _draw() -> void:
 			var r := Rect2((size.x - 104) / 2, 0, 104, 104)
 			box(r, C.card, 52)
 			fit(Icons.tex(icon), r.grow(-27), C.danger if danger else C.text)
+			if badge > 0:
+				var br := Rect2(r.end.x - 36, 0, 40, 40)
+				box(br, C.accent, 20)
+				text(BOLD, str(badge), br, 22, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 			if foc:
 				ring(r, 52)
 			text(BOLD if foc else REG, title, Rect2(-10, 118, size.x + 20, 34), 22, C.accent if foc else C.text, HORIZONTAL_ALIGNMENT_CENTER)
@@ -183,6 +198,21 @@ func _draw() -> void:
 				draw_circle(Vector2(size.x - 26, 26), 9, C.accent, true, -1, true)
 			if foc:
 				ring(full, 24)
+		"task":
+			box(full, C.card, 28)
+			var ir := Rect2(32, (size.y - 112) / 2, 112, 112)
+			if tex:
+				fit(tex, ir)
+			else:
+				box(ir, C.line, 24)
+				text(BOLD, title.left(1), ir, 56, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
+			text(BOLD, title, Rect2(172, size.y / 2 - 48, size.x - 250, 44), 28, C.text)
+			text(REG, sub, Rect2(172, size.y / 2 + 4, size.x - 200, 34), 20, C.sub)
+			var x := close_rect().get_center()
+			draw_line(x + Vector2(-9, -9), x + Vector2(9, 9), C.sub, 4, true)
+			draw_line(x + Vector2(9, -9), x + Vector2(-9, 9), C.sub, 4, true)
+			if foc:
+				ring(full, 28)
 		"cat":
 			if selected:
 				box(Rect2(0, 16, 6, size.y - 32), C.accent, 3)

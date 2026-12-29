@@ -48,6 +48,13 @@ var pending := {}
 var quiet := true
 var hint_hits := []
 var subs := []                # open detail pages: [title, builder]
+var windows := []             # open windows, each with its matching app
+var tasks: GridContainer
+var tasks_scroll: ScrollContainer
+var tasks_empty: Label
+var raise_stamp := ""
+var raise_t := 0.0
+var active_at := 0
 var gen := 0                  # bumps when the rows are rebuilt; stale replies are dropped
 var threads: Array[Thread] = []
 
@@ -81,7 +88,7 @@ func _ready() -> void:
 		add_child(c)
 	top.draw.connect(draw_top)
 	hints.draw.connect(draw_hints)
-	for p in ["home", "apps", "settings"]:
+	for p in ["home", "apps", "tasks", "settings"]:
 		var c := Control.new()
 		c.set_anchors_preset(PRESET_FULL_RECT)
 		c.mouse_filter = MOUSE_FILTER_IGNORE
@@ -98,12 +105,15 @@ func _ready() -> void:
 			reset_pins()
 		build_home()
 		build_apps()
+		build_tasks()
 		build_settings()
 		tiles[0].grab_focus()
 		top.queue_redraw()
 		var shot := OS.get_environment("TILE_HOME_SHOT")
 		if shot != "":
 			selftest(shot)
+		if OS.get_environment("TILE_HOME_TASKS") != "":
+			tasktest(OS.get_environment("TILE_HOME_TASKS"))
 		var run := OS.get_environment("TILE_HOME_RUN")
 		if by_id.has(run):
 			launch(by_id[run]))
@@ -149,6 +159,7 @@ func poll() -> void:
 		api(["status"], func(d):
 			if not d.is_empty():
 				stat = d
+				set_windows(d.get("windows", []))
 			top.queue_redraw())
 
 func save() -> void:
@@ -170,6 +181,7 @@ func reset_pins() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		active = true
+		active_at = Time.get_ticks_msec()
 		launching = false
 		OS.low_processor_usage_mode_sleep_usec = 6900
 		if overlay and overlay.name == "Launch":
@@ -246,6 +258,10 @@ func _process(dt: float) -> void:
 		var q: Array = icon_queue.pop_front()
 		if is_instance_valid(q[0]):
 			set_icon(q[0], q[1])
+	raise_t -= dt
+	if raise_t <= 0:
+		raise_t = 0.1
+		check_raise()
 	if not active:
 		pad_dir = Vector2i.ZERO
 		return
@@ -273,6 +289,21 @@ func _process(dt: float) -> void:
 		if pad_t <= 0:
 			pad_t = 0.11
 			move(d)
+
+func check_raise() -> void:
+	# Meta+H from another app shows home; pressed again it opens the window list.
+	var f := FileAccess.open(OS.get_environment("HOME") + "/.cache/tile-home/raise", FileAccess.READ)
+	var s := f.get_as_text() if f else ""
+	if s == raise_stamp:
+		return
+	var first := raise_stamp == ""
+	raise_stamp = s
+	if first or tiles.is_empty():
+		return
+	if active and Time.get_ticks_msec() - active_at > 700:
+		go("home" if page == "tasks" else "tasks")
+	elif page != "home":
+		go("home")
 
 func move(d: Vector2i) -> void:
 	if d.x: act("ui_left" if d.x < 0 else "ui_right")
@@ -318,6 +349,8 @@ func on_focus(it: Item) -> void:
 		last_nav = it
 		for t in tiles:
 			t.focus_neighbor_bottom = t.get_path_to(it)
+	elif it.kind == "task":
+		ensure(tasks_scroll, it)
 	elif it.kind == "cell":
 		ensure(grid_scroll, it)
 	elif it.kind == "cat":
@@ -367,6 +400,10 @@ func go(p: String) -> void:
 	if p == "settings":
 		show_cat(cat)
 		cats[cat].grab_focus()
+	elif p == "tasks":
+		get_viewport().gui_release_focus()
+		fill_tasks()
+		refresh_windows()
 	elif p == "apps":
 		if grid.get_child_count():
 			grid.get_child(0).grab_focus()
@@ -394,14 +431,14 @@ func build_home() -> void:
 			var a: Dictionary = by_id[id]
 			var t := Item.new(self, "tile", a.name)
 			t.data = a
-			t.pressed.connect(launch.bind(a))
+			t.pressed.connect(func(): launch(a))
 			t.options.connect(tile_menu.bind(a))
 			add_tile(t)
 			icon_queue.append([t, a])
 	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
 	more.pressed.connect(go.bind("apps"))
 	add_tile(more)
-	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", open.bind("~")], ["写真", "photo", open.bind(OS.get_system_dir(OS.SYSTEM_DIR_PICTURES))], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): api(["desktop"])], ["電源", "power", power_menu]]:
+	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", open.bind("~")], ["写真", "photo", open.bind(OS.get_system_dir(OS.SYSTEM_DIR_PICTURES))], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): api(["desktop"])], ["電源", "power", power_menu]]:
 		var i := Item.new(self, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])
@@ -415,6 +452,7 @@ func build_home() -> void:
 		t.focus_neighbor_bottom = t.get_path_to(navs[0])
 		t.focus_neighbor_top = NodePath(".")
 	last_tile = tiles[0]
+	mark_running()
 	layout()
 
 func add_tile(t: Item) -> void:
@@ -428,7 +466,7 @@ func layout() -> void:
 	queue_redraw()
 	if row:
 		row.position.y = size.y * 0.29
-		var w := 176.0
+		var w := 200.0
 		var x := (size.x - w * navs.size()) / 2
 		for n in navs:
 			n.size = Vector2(w, 156)
@@ -495,10 +533,109 @@ func fill_grid() -> void:
 		it.selected = a.id in cfg.pins
 		it.data = a
 		it.mouse_filter = MOUSE_FILTER_PASS
-		it.pressed.connect(launch.bind(a))
+		it.pressed.connect(func(): launch(a))
 		it.options.connect(tile_menu.bind(a))
 		grid.add_child(it)
 		icon_queue.append([it, a])
+
+# ------------------------------------------------------------ open windows
+
+func build_tasks() -> void:
+	tasks_scroll = make_scroll(pages.tasks, MARGIN - 24, 150, MARGIN - 40, 100)
+	tasks = GridContainer.new()
+	tasks.columns = 3
+	tasks.add_theme_constant_override("h_separation", 30)
+	tasks.add_theme_constant_override("v_separation", 30)
+	pad_box(tasks_scroll, tasks)
+	tasks_empty = Label.new()
+	tasks_empty.text = "開いているアプリはありません"
+	tasks_empty.add_theme_font_size_override("font_size", 32)
+	tasks_empty.add_theme_color_override("font_color", col.sub)
+	tasks_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tasks_empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tasks_empty.set_anchors_preset(PRESET_FULL_RECT)
+	pages.tasks.add_child(tasks_empty)
+
+func app_for(cls: String) -> Dictionary:
+	if cls.begins_with("steam_app_"):
+		return by_id.get("steam:" + cls.trim_prefix("steam_app_"), {})
+	if by_id.has(cls + ".desktop"):
+		return by_id[cls + ".desktop"]
+	var c := cls.to_lower()
+	if c == "":
+		return {}
+	for a in apps:
+		if a.kind == "app" and (a.wmclass.to_lower() == c or a.id.to_lower() == c + ".desktop"):
+			return a
+	for a in apps:
+		if a.kind == "app" and a.id.to_lower().ends_with("." + c + ".desktop"):
+			return a
+	return {}
+
+func refresh_windows() -> void:
+	api(["windows"], func(d): set_windows(d.get("windows", [])))
+
+func set_windows(list: Array) -> void:
+	var changed := JSON.stringify(list) != JSON.stringify(windows.map(func(w): return w.raw))
+	if not changed:
+		return
+	windows = []
+	for w in list:
+		windows.append({raw = w, id = w.id, title = w.title, app = app_for(w.cls)})
+	mark_running()
+	if page == "tasks" and not overlay:
+		fill_tasks()
+
+func mark_running() -> void:
+	for t in tiles:
+		t.running = t.data.has("id") and windows_of(t.data.id).size() > 0
+		t.queue_redraw()
+	for n in navs:
+		if n.icon == "tasks":
+			n.badge = windows.size()
+			n.queue_redraw()
+
+func windows_of(app_id: String) -> Array:
+	return windows.filter(func(w): return w.app.get("id", "") == app_id).map(func(w): return w.id)
+
+func fill_tasks() -> void:
+	var f := get_viewport().gui_get_focus_owner()
+	var at := f.get_index() if f is Item and f.kind == "task" else 0
+	var keep: String = f.data.id if f is Item and f.kind == "task" else ""
+	clear(tasks)
+	tasks_empty.visible = windows.is_empty()
+	var target: Item
+	for w in windows:
+		var it := Item.new(self, "task", w.app.get("name", w.title))
+		it.sub = w.title
+		it.data = w
+		it.custom_minimum_size = Vector2(540, 200)
+		it.mouse_filter = MOUSE_FILTER_PASS
+		it.pressed.connect(switch_to.bind(w.id))
+		it.closed.connect(close_windows.bind([w.id]))
+		it.options.connect(func(): dialog(it.title, [["切り替える", switch_to.bind(w.id), false], ["閉じる", close_windows.bind([w.id]), true], ["やめる", Callable(), false]]))
+		tasks.add_child(it)
+		if not w.app.is_empty():
+			icon_queue.append([it, w.app])
+		if w.id == keep:
+			target = it
+	if not target and tasks.get_child_count():
+		target = tasks.get_child(mini(at, tasks.get_child_count() - 1))
+	if target:
+		quiet = true
+		target.grab_focus()
+	hints.queue_redraw()
+
+func switch_to(id: String) -> void:
+	api(["activate", id])
+
+func close_windows(ids: Array) -> void:
+	sound("back")
+	api(["close"] + ids, func(_d):
+		# Apps may take a moment, or ask about unsaved work and stay open.
+		for wait in [0.4, 1.2]:
+			await get_tree().create_timer(wait).timeout
+			refresh_windows())
 
 func switch_tab(d: int) -> void:
 	if page != "apps" or overlay:
@@ -875,8 +1012,13 @@ func later(key: String, args: Array) -> void:
 
 # ------------------------------------------------------------ actions
 
-func launch(a: Dictionary) -> void:
+func launch(a: Dictionary, again := false) -> void:
 	if launching:
+		return
+	var open_ids := windows_of(a.id)
+	if open_ids.size() and not again:
+		# Already open: go back to it instead of starting a second copy.
+		switch_to(open_ids[0])
 		return
 	launching = true
 	show_overlay("Launch")
@@ -907,6 +1049,11 @@ func power_menu() -> void:
 func tile_menu(a: Dictionary) -> void:
 	var i: int = cfg.pins.find(a.id)
 	var b := []
+	var ids := windows_of(a.id)
+	if ids.size():
+		b.append(["アプリを閉じる", close_windows.bind(ids), false])
+		if a.kind == "app":
+			b.append(["もう一つ開く", func(): launch(a, true), false])
 	if i < 0:
 		b.append(["ホームに追加", func():
 			cfg.pins.append(a.id)
@@ -1077,7 +1224,7 @@ func draw_top() -> void:
 		say(top, Item.BOLD, i, Vector2(MARGIN + 36 - w / 2, 97), 36, Color.WHITE)
 		say(top, Item.REG, user, Vector2(MARGIN + 94, 94), 28, col.text)
 	else:
-		say(top, Item.BOLD, "設定" if page == "settings" else "すべてのアプリ", Vector2(MARGIN, 98), 40, col.text)
+		say(top, Item.BOLD, {settings = "設定", apps = "すべてのアプリ", tasks = "開いているアプリ"}[page], Vector2(MARGIN, 98), 40, col.text)
 		top.draw_line(Vector2(MARGIN - 40, 134), Vector2(size.x - MARGIN + 40, 134), col.line, 2)
 	var n := Time.get_datetime_dict_from_system()
 	var clock := "%d:%02d" % [n.hour, n.minute]
@@ -1246,11 +1393,56 @@ func selftest(dir: String) -> void:
 			if r is Item and r.title == "文字やボタンの大きさ":
 				print("scale kept ", r.value)
 	go("home")
-	navs[6].grab_focus()
+	navs.back().grab_focus()
 	act("ui_accept"); print("power ", foc())
 	await shot(dir, "power")
 	back()
 	col = DARK
 	redraw_all(self)
 	await shot(dir, "dark")
+	get_tree().quit()
+
+func tasktest(dir: String) -> void:
+	# Run only inside a throwaway KWin: opens and closes real windows.
+	var wait := func(s): await get_tree().create_timer(s).timeout
+	var calc: Dictionary = by_id["org.gnome.Calculator.desktop"]
+	launch(calc)
+	await wait.call(4.5)
+	print("launched: active=", active)
+	api(["launch", by_id["org.kde.kcalc.desktop"].path])
+	await wait.call(4)
+	api(["raise"])
+	await wait.call(1.5)
+	print("raise: active=", active, " page=", page, " windows=", windows.map(func(w): return w.app.get("id", "?" + w.raw.cls)))
+	await shot(dir, "running")
+	api(["raise"])
+	await wait.call(1.5)
+	print("raise again: page=", page, " focus=", foc())
+	act("ui_right"); print("right ", foc())
+	await shot(dir, "tasks")
+	act("ui_accept")
+	await wait.call(1.5)
+	print("switched: active=", active)
+	api(["raise"])
+	await wait.call(1.5)
+	print("raise: active=", active, " page=", page)
+	launch(calc)
+	await wait.call(1.5)
+	refresh_windows()
+	await wait.call(0.5)
+	print("tile again: active=", active, " windows=", windows.size())
+	api(["raise"])
+	await wait.call(1.5)
+	go("tasks")
+	await wait.call(0.5)
+	for left in [1, 0]:
+		options()
+		act("ui_down")
+		print("menu ", foc())
+		act("ui_accept")
+		await wait.call(2.5)
+		print("closed: windows=", windows.size(), " focus=", foc(), " empty=", tasks_empty.visible)
+	await shot(dir, "tasks_empty")
+	back()
+	print("back page=", page, " ", foc())
 	get_tree().quit()

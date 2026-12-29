@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+import wm
+
 HOME = os.path.expanduser("~")
 CACHE = os.path.join(HOME, ".cache", "tile-home")
 STEAM_ROOT = os.path.join(HOME, ".var/app/com.valvesoftware.Steam/.local/share/Steam")
@@ -226,6 +228,7 @@ def list_apps():
                 "comment": loc(e, "Comment"),
                 "icon": resolve_icon(e.get("Icon", "")),
                 "categories": cats,
+                "wmclass": e.get("StartupWMClass", ""),
                 "kind": "app",
             })
     apps.sort(key=lambda a: a["name"].lower())
@@ -422,7 +425,7 @@ def bluetooth():
 def status():
     vol, muted = get_volume()
     net = network()
-    return {"volume": vol, "muted": muted, "net": net}
+    return {"volume": vol, "muted": muted, "net": net, "windows": wm.list_windows()}
 
 
 def sysinfo():
@@ -605,23 +608,6 @@ def bt_pair(mac):
     return {"ok": ok}
 
 
-def kwin_script(js):
-    """Run a one-off KWin script (needed to raise windows on Wayland)."""
-    os.makedirs(CACHE, exist_ok=True)
-    p = os.path.join(CACHE, "kwin.js")
-    with open(p, "w") as f:
-        f.write(js)
-    svc = ["qdbus6", "org.kde.KWin", "/Scripting"]
-    run(svc + ["org.kde.kwin.Scripting.unloadScript", "tile-home"])
-    n = run(svc + ["org.kde.kwin.Scripting.loadScript", p, "tile-home"])
-    run(["qdbus6", "org.kde.KWin", "/Scripting/Script" + n, "org.kde.kwin.Script.run"])
-    run(svc + ["org.kde.kwin.Scripting.unloadScript", "tile-home"])
-    return {"ok": n.isdigit()}
-
-
-FIND = 'const w = workspace.windowList().find(w => w.caption.startsWith("Tile Home") && w.fullScreen);'
-
-
 def main():
     a = sys.argv[1:]
     if not a:
@@ -677,9 +663,17 @@ def main():
     elif c == "sysinfo":
         out(sysinfo())
     elif c == "raise":
-        out(kwin_script(FIND + "if (w) { w.minimized = false; workspace.activeWindow = w; }"))
+        out(wm.raise_home())
     elif c == "desktop":
-        out(kwin_script("for (const w of workspace.windowList()) if (w.minimizable) w.minimized = true;"))
+        out(wm.show_desktop())
+    elif c == "windows":
+        out({"windows": wm.list_windows()})
+    elif c == "activate":
+        out(wm.activate(a[1]))
+    elif c == "close":
+        for wid in a[1:]:
+            wm.close(wid)
+        out({"ok": True})
     elif c == "power":
         out(power(a[1]))
     elif c == "displays":
