@@ -7,6 +7,7 @@ import ctypes
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import threading
 from collections import deque
@@ -15,6 +16,8 @@ import dbus
 import dbus.mainloop.glib
 import dbus.service
 
+import notes
+import pad
 import th
 
 NAME = "org.tilehome.Shell"
@@ -40,6 +43,10 @@ class Shell(dbus.service.Object):
         super().__init__(dbus.service.BusName(NAME, bus, do_not_queue=True), "/Shell")
         self.queue = deque()
         self.waiting = None
+        self.shows = deque()      # for osd.qml
+        self.showing = None
+        self.away = False         # the plain KDE desktop is showing
+        self.front = None
 
     def push(self, cmd):
         if cmd == "quick":
@@ -48,6 +55,18 @@ class Shell(dbus.service.Object):
         if cmd == "settings":
             say('{"ev":"settings"}')
             cmd = "home"
+        if cmd == "tasks":
+            say('{"ev":"tasks"}')
+            if self.front is None and not self.away:
+                return            # home is already in front
+            cmd = "home"
+        if cmd.startswith("buzz:"):
+            pads.buzz(cmd[5:])
+            return
+        if cmd.startswith("pad:"):
+            strength, swap = cmd[4:].split(":")
+            pads.configure(int(strength), swap == "1")
+            return
         self.queue.append(cmd)
         self.flush()
 
@@ -66,6 +85,9 @@ class Shell(dbus.service.Object):
         if s.startswith('{"ev":"float"'):
             idle(lambda: mode("tile-home-float", "float.qml", "true" in s))
             return
+        self.watch(json.loads(s))
+        if s.startswith('{"ev":"front"'):
+            return
         say(str(s))
 
     @dbus.service.method(NAME, out_signature="s", async_callbacks=("ok", "err"))
@@ -78,13 +100,54 @@ class Shell(dbus.service.Object):
         self.push(str(cmd))
 
 
+    def watch(self, e):
+        """Keep track of what is in front."""
+        if e["ev"] in ("stage", "home", "desktop"):
+            self.away = e["ev"] == "desktop"
+            if self.away:
+                self.show(t="clear")
+        if e["ev"] in ("home", "desktop"):
+            self.front = None
+            pads.game = False
+        elif e["ev"] in ("stage", "front"):
+            self.front = now = (e["cls"], e["full"])
+            if e["cls"].startswith("steam_app_"):
+                pads.game = True
+                return
+
+            def work():
+                game = th.is_game(*now)
+                if self.front == now:
+                    pads.game = game
+            threading.Thread(target=work, daemon=True).start()
+
+    # Things to show on top of everything (osd.qml): volume, notifications, short messages.
+    def show(self, **e):
+        if e["t"] == "osd" and self.shows and self.shows[-1]["t"] == "osd":
+            self.shows.pop()
+        self.shows.append(e)
+        self.flush_show()
+
+    def flush_show(self, force=False):
+        if self.showing and (self.shows or force):
+            reply, self.showing = self.showing, None
+            reply(json.dumps(self.shows.popleft(), ensure_ascii=False) if self.shows else "")
+
+    @dbus.service.method(NAME, out_signature="s", async_callbacks=("ok", "err"))
+    def Show(self, ok, err):
+        self.showing = ok
+        self.flush_show()
+
     # The quick settings panel (quick.qml). Slow work runs on a thread so that KWin's
     # window commands are never held up by it.
     @dbus.service.method(NAME, in_signature="b", out_signature="s", async_callbacks=("ok", "err"))
     def Quick(self, full, ok, err):
         def work():
             try:
-                s = json.dumps(th.quick(bool(full)), ensure_ascii=False)
+                q = th.quick(bool(full))
+                q["dnd"] = center.dnd
+                q["notes"] = [{k: n[k] for k in ("id", "app", "title", "body", "pic")} for n in center.past[:3]]
+                s = json.dumps(q, ensure_ascii=False)
             except Exception as e:
                 s = json.dumps({"error": str(e)})
             idle(lambda: ok(s))
@@ -92,12 +155,115 @@ class Shell(dbus.service.Object):
 
     @dbus.service.method(NAME, in_signature="ss", out_signature="s", async_callbacks=("ok", "err"))
     def Do(self, what, arg, ok, err):
+        if what.startswith("note") or what == "dnd":
+            center.do(str(what), str(arg))
+            ok("")
+            return
         def work():
             try:
                 th.quick_do(str(what), str(arg))
             finally:
                 idle(lambda: ok(""))
         threading.Thread(target=work, daemon=True).start()
+
+
+class Center(dbus.service.Object):
+    """Receives a copy of every notification; Plasma stays the notification service."""
+
+    def __init__(self, bus):
+        super().__init__(bus, "/NotificationWatcher")
+        self.past = []            # newest first
+        self.flag = os.path.join(th.CACHE, "dnd")
+        self.dnd = os.path.exists(self.flag)
+        bus.watch_name_owner("org.freedesktop.Notifications", lambda o: o and self.register())
+        bus.add_signal_receiver(lambda icon, v, top, text: self.osd(icon, text, v, top), "osdProgress", "org.kde.osdService")
+        bus.add_signal_receiver(lambda icon, text: self.osd(icon, text), "osdText", "org.kde.osdService")
+
+    def server(self, iface="org.kde.NotificationManager"):
+        return dbus.Interface(bus.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                                             introspect=False), iface)
+
+    def register(self):
+        self.server().RegisterWatcher(reply_handler=lambda: None, error_handler=lambda e: None)
+
+    def osd(self, icon, text, value=-1, top=100):
+        if not shell.away:
+            shell.show(t="osd", icon=str(icon), text=str(text), value=int(value), top=int(top), dark=dark())
+
+    @dbus.service.method("org.kde.NotificationWatcher", in_signature="ususssasa{sv}i")
+    def Notify(self, nid, app, replaces, icon, title, body, actions, hints, timeout):
+        if hints.get("x-kde-eventId") == "inhibitionSummary":
+            return                # Plasma's "you missed some"; they were shown here
+        def work():
+            n = notes.make(nid, app, icon, title, body, actions, hints)
+            idle(lambda: self.arrived(n))
+        threading.Thread(target=work, daemon=True).start()
+
+    @dbus.service.method("org.kde.NotificationWatcher", in_signature="u")
+    def CloseNotification(self, nid):
+        shell.show(t="gone", id=int(nid))
+
+    def arrived(self, n):
+        self.past = [n] + [o for o in self.past if o["id"] != n["id"]][:19]
+        quiet = (self.dnd or pads.game or not n["popup"]) and not n["urgent"]
+        if shell.away or quiet:
+            return
+        shell.show(**n, dark=dark())
+        if not pads.game:
+            pads.buzz("note")
+
+    def do(self, what, arg):
+        if what == "dnd":
+            self.dnd = arg == "on"
+            if self.dnd:
+                open(self.flag, "w").close()
+            elif os.path.exists(self.flag):
+                os.remove(self.flag)
+            return
+        if what == "noteclear":
+            self.past.clear()
+            return
+        nid = int(what.split(":")[1])
+        n = next((n for n in self.past if n["id"] == nid), None)
+        self.past = [o for o in self.past if o["id"] != nid]
+        quiet = {"reply_handler": lambda *a: None, "error_handler": lambda e: None}
+        if what.startswith("noteclose:"):
+            self.server("org.freedesktop.Notifications").CloseNotification(dbus.UInt32(nid), **quiet)
+            return
+        if not n:
+            return
+        if arg or n["default"]:
+            self.server().InvokeAction(dbus.UInt32(nid), arg or "default", **quiet)
+        if not arg or n["default"]:
+            threading.Thread(target=self.bring, args=(n["appid"].removesuffix(".desktop").lower(),), daemon=True).start()
+
+    def bring(self, appid):
+        """Show the app the notification came from, if it has a window."""
+        r = subprocess.run([sys.executable, os.path.join(HERE, "th.py"), "windows"], capture_output=True, text=True)
+        for w in json.loads(r.stdout or "{}").get("windows", []):
+            c = w["cls"].lower()
+            if appid and (c == appid or appid.endswith("." + c)):
+                idle(lambda: shell.push("activate:" + w["id"]))
+                return
+
+
+def dark():
+    try:
+        with open(os.path.join(th.HOME, ".config/tile-home/config.json")) as f:
+            return bool(json.load(f).get("dark"))
+    except Exception:
+        return False
+
+
+def pad_event(what):
+    def go():
+        if what.startswith("cursor:"):
+            on = what[-1] == "1"
+            say(json.dumps({"ev": "cursor", "on": on}))
+            shell.show(t="cursor", on=on, swap=pads.swap, dark=dark())
+        else:
+            shell.push(what)
+    idle(go)
 
 
 def quick_toggle():
@@ -165,7 +331,7 @@ def finish():
     effect("unloadEffect", "tile_home_motion")
     for name in paused:
         effect("loadEffect", name)
-    for name in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-shell"):
+    for name in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-osd", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
         except dbus.DBusException:
@@ -198,17 +364,20 @@ keep = []
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 dbus.mainloop.glib.threads_init()
 bus = dbus.SessionBus()
+pads = pad.Pads(pad_event)
 shell = Shell(bus)
+center = Center(bus)
 
 @CB
 def beat(_):
     # Answer the pending call before D-Bus times it out; the script then asks again.
     shell.flush(force=True)
+    shell.flush_show(force=True)
     return 1
 
 
 glib.g_timeout_add(10000, beat, None)
-for extra in ("tile-home-keys", "tile-home-float", "tile-home-quick"):
+for extra in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-osd"):
     scripting().unloadScript(extra)
 # KWin's own animations would run on top of ours. The minimize ones could even get
 # stuck when a window is brought straight back, leaving it drawn at its old size.
@@ -218,5 +387,7 @@ for n in paused:
 effect("loadEffect", "tile_home_motion")
 load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
+load("tile-home-osd", "osd.qml")
+pads.start()
 threading.Thread(target=read_stdin, daemon=True).start()
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))

@@ -293,6 +293,7 @@ function track(w) {
     if (tracked[id(w)]) return;
     tracked[id(w)] = true;
     w.fullScreenChanged.connect(() => {
+        if (paused) { if (w.active) front(w); return; }
         if (w.fullScreen) fillScreen(w);
         if (!paused && !home && (id(w) === curId || slotOf(w) >= 0)) { embed(w); if (id(w) === curId) stage(w); } });
     w.maximizedChanged.connect(() => {
@@ -344,7 +345,29 @@ function guardHome(h) {
     h.minimizedChanged.connect(() => { if (!paused && h.minimized) { h.minimized = false; if (home) goHome(); else raiseStage(); } });
 }
 
+function hush(w) {
+    // Tile Home shows volume and notifications itself; KDE's own ones stay unseen.
+    if (!w || !/plasmashell$/.test(w.resourceClass) || !(w.onScreenDisplay || w.notification || w.criticalNotification)) return false;
+    // Plasma rearranges its popups now and then: an unseen one must never sit where people click.
+    const away = () => {
+        if (!paused && !w.deleted && !w.onScreenDisplay && w.x > -3000)
+            w.frameGeometry = Object.assign({}, w.frameGeometry, {x: -4000, y: -4000});
+    };
+    w.opacity = paused ? 1 : 0;
+    away();
+    if (!tracked[id(w)]) {
+        tracked[id(w)] = true;
+        w.frameGeometryChanged.connect(away);
+    }
+    return true;
+}
+
+function front(w) {
+    if (w && w.normalWindow) emit({ev: "front", cls: String(w.desktopFileName || w.resourceClass), full: w.fullScreen});
+}
+
 function added(w) {
+    if (hush(w)) return;
     if (isHome(w)) { guardHome(w); goHome(); return; }
     if (!isApp(w)) {
         // Dialogs must stay in front of the app they belong to.
@@ -361,6 +384,7 @@ function added(w) {
 }
 
 function activated(w) {
+    if (paused) front(w);
     if (paused || !w) return;
     // When an app is closed or minimized KWin brings up the next window (or home) by
     // itself. removed() and minimizedChanged decide what to show instead.
@@ -480,6 +504,7 @@ function pump() {
     });
 }
 
+for (const w of workspace.windowList()) hush(w);
 workspace.windowAdded.connect(added);
 workspace.windowRemoved.connect(removed);
 workspace.windowActivated.connect(activated);

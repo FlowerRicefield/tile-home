@@ -594,17 +594,37 @@ def sink_label(s):
 
 
 _apps = None
+_apps_at = 0.0
+
+
+def known_apps():
+    """list_apps() for long-running callers, refreshed now and then."""
+    global _apps, _apps_at
+    if _apps is None or time.time() - _apps_at > 300:
+        _apps, _apps_at = list_apps(), time.time()
+    return _apps
+
+
+def is_game(cls, full):
+    """Games keep their buttons and are not covered by notifications."""
+    c = cls.lower()
+    if c.startswith("steam_app_") or c.endswith(".exe") or c == "gamescope":
+        return True
+    if not c or c in ("steam", "tile home"):
+        return False
+    for a in known_apps():
+        did = a["id"].lower().removesuffix(".desktop")
+        if c in (did, a["wmclass"].lower()) or did.endswith("." + c):
+            return "Game" in a["categories"] and "steam" not in did
+    return bool(full)     # nothing installed under that name, and it fills the screen
 
 
 def stream_app(p):
     """(name, icon) of the application behind a sound stream."""
-    global _apps
-    if _apps is None:
-        _apps = list_apps()
     keys = [str(p.get(k) or "").lower() for k in ("pipewire.access.portal.app_id", "application.id",
                                                   "application.process.binary", "application.name")]
     for k in filter(None, keys):
-        for a in _apps:
+        for a in known_apps():
             did = a["id"].lower().removesuffix(".desktop")
             if k in (did, a["wmclass"].lower(), a["name"].lower()) or did.endswith("." + k):
                 return a["name"], a["icon"]

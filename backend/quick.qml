@@ -62,6 +62,7 @@ Item {
     }
 
     ListModel { id: rows }
+    Timer { id: soon; interval: 120; onTriggered: root.ask(false) }
 
     function apply(d) {
         if (d.error) return;
@@ -79,7 +80,14 @@ Item {
             add("stream:" + s.index, "slider", s.label, {sub: s.sub === s.label ? "" : s.sub, icon: s.muted ? "mute" : "sound",
                 pic: s.icon ? "file://" + encodeURI(s.icon) : "", value: s.volume, on: !s.muted});
         if (!d.streams.length) add("none", "note", "いま音を出しているアプリはありません", {});
+        if (d.notes.length) {
+            add("h4", "head", "最近の通知", {});
+            for (const n of d.notes)
+                add("note:" + n.id, "link", n.title || n.app, {sub: n.body.replace(/\n/g, " "), icon: "bell", pic: n.pic, on: true});
+            add("noteclear", "link", "通知をすべて消す", {icon: "bell"});
+        }
         add("h3", "head", "そのほか", {});
+        add("dnd", "toggle", "通知を出さない", {icon: "bell", on: d.dnd});
         if (d.brightness !== null && d.brightness !== undefined) add("brightness", "slider", "画面の明るさ", {icon: "sun", value: d.brightness, on: true});
         if (d.mic !== null) add("mic", "toggle", "マイク", {icon: "mic", on: d.mic});
         if (d.bluetooth !== null && d.bluetooth !== undefined) add("bluetooth", "toggle", "Bluetooth", {icon: "bluetooth", on: d.bluetooth});
@@ -134,6 +142,12 @@ Item {
             rows.setProperty(i, "on", on);
             if (row.key === "bluetooth") last.bluetooth = on;
             run(row.key, on ? "on" : "off");
+        } else if (row.key === "noteclear") {
+            run("noteclear", "");
+            soon.start();
+        } else if (row.key.startsWith("note:")) {
+            run(row.key, "");
+            open = false;
         } else if (row.type === "link") {
             open = false;
             send.arguments = ["settings"];
@@ -241,6 +255,7 @@ Item {
                 sun: "M12 8a4 4 0 1 0 .01 0M12 3v1.500M12 19.500v1.500M3 12h1.500M19.500 12h1.500M5.600 5.600l1 1M17.400 17.400l1 1M5.600 18.400l1-1M17.400 6.600l1-1",
                 mic: "M12 3.500a2.700 2.700 0 0 1 2.700 2.700v5a2.700 2.700 0 0 1-5.400 0v-5a2.700 2.700 0 0 1 2.700-2.700M6 11.500a6 6 0 0 0 12 0M12 17.500v3",
                 bluetooth: "M7 7.500l10 9L12 21V3l5 4.500-10 9",
+                bell: "M6 16.500v-5.500a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4",
                 gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800a2.200 2.200 0 1 0 .01 0M9 14.800a2.200 2.200 0 1 0 .01 0",
             };
             if (!paths[name]) return;

@@ -1,0 +1,288 @@
+import QtQuick
+import QtQuick.Window
+import QtQml
+import org.kde.kwin as KWin
+
+// Volume, notifications and short messages on top of everything, in the Tile Home look.
+Item {
+    id: root
+    readonly property rect area: KWin.Workspace.activeScreen.geometry
+    readonly property real k: Math.min(area.width / 1920, area.height / 1080)
+    property bool dark: true
+    readonly property color bg: dark ? "#fa26262a" : "#faffffff"
+    readonly property color ink: dark ? "#f4f4f6" : "#2c2c30"
+    readonly property color sub: dark ? "#a9a9b2" : "#74747c"
+    readonly property color rail: dark ? "#5b5b64" : "#cfcfd6"
+    readonly property color accent: dark ? "#4f9dff" : "#2f6bff"
+
+    // --- events, one per answered call
+    KWin.DBusCall {
+        id: next
+        service: "org.tilehome.Shell"; path: "/Shell"; dbusInterface: "org.tilehome.Shell"; method: "Show"
+        onFinished: v => { if (v[0]) root.take(JSON.parse(v[0])); Qt.callLater(next.call); }
+        onFailed: again.start()
+    }
+    Timer { id: again; interval: 1000; onTriggered: next.call() }
+    Component.onCompleted: next.call()
+    KWin.DBusCall {
+        id: act
+        service: "org.tilehome.Shell"; path: "/Shell"; dbusInterface: "org.tilehome.Shell"; method: "Do"
+    }
+    function run(what, arg) { act.arguments = [what, arg]; act.call(); }
+
+    function take(e) {
+        if (e.dark !== undefined) dark = e.dark;
+        if (e.t === "osd") {
+            const i = e.icon;
+            pillIcon = /muted/.test(i) ? (/mic/.test(i) ? "micoff" : "mute") : /mic/.test(i) ? "mic" : /audio/.test(i) ? "sound"
+                     : /bright|display/.test(i) ? "sun" : "info";
+            pillValue = e.value;
+            pillTop = Math.max(100, e.top);
+            pillText = e.value < 0 ? e.text : pillIcon === "mute" ? "消音" : e.value + "%";
+            pillKeys = [];
+            pill(1600);
+        } else if (e.t === "cursor") {
+            pillIcon = "pointer";
+            pillValue = -1;
+            pillText = e.on ? "カーソル操作" : "カーソル操作を終わりました";
+            pillKeys = e.on ? [[e.swap ? "B" : "A", "クリック"], [e.swap ? "A" : "B", "もどる"], ["X", "右クリック"], ["Y", "Esc"], ["START", "クイック設定"], ["L3", "おわる"]] : [];
+            pill(e.on ? 5000 : 1600);
+        } else if (e.t === "note") {
+            drop(e.id);
+            cards.insert(0, {nid: e.id, app: e.app, title: e.title, body: e.body, pic: e.pic, urgent: e.urgent,
+                             acts: JSON.stringify(e.actions), age: 0, leaving: false});
+            while (cards.count > 3) cards.remove(3);
+        } else if (e.t === "clear") {
+            cards.clear();
+        } else if (e.t === "gone") {
+            leave(e.id);
+        }
+    }
+
+    // --- one pill at the top centre
+    property string pillIcon: ""
+    property string pillText: ""
+    property int pillValue: -1
+    property int pillTop: 100
+    property var pillKeys: []
+    property bool pillOn: false
+    property bool pillLive: false
+    function pill(ms) { pillLive = true; pillOn = true; hide.interval = ms; hide.restart(); gone.stop(); }
+    Timer { id: hide; onTriggered: { root.pillOn = false; gone.restart(); } }
+    Timer { id: gone; interval: 250; onTriggered: root.pillLive = false }
+
+    Instantiator {
+        active: root.pillLive
+        delegate: Window {
+            id: pw
+            property bool ready: false
+            Component.onCompleted: ready = true
+            visible: true
+            flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+            color: "transparent"
+            width: 1500 * root.k
+            height: 130 * root.k
+            x: root.area.x + (root.area.width - width) / 2
+            y: root.area.y
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: (root.pillOn && pw.ready ? 28 : -80) * root.k
+                Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                width: line.width + 56 * root.k
+                height: 76 * root.k
+                radius: height / 2
+                color: root.bg
+                border.width: 1
+                border.color: root.rail
+                Row {
+                    id: line
+                    anchors.centerIn: parent
+                    spacing: 18 * root.k
+                    Glyph { name: root.pillIcon; ink: root.ink; width: 40 * root.k; height: width; anchors.verticalCenter: parent.verticalCenter }
+                    Item {
+                        visible: root.pillValue >= 0
+                        width: 320 * root.k; height: 10 * root.k
+                        anchors.verticalCenter: parent.verticalCenter
+                        Rectangle { anchors.fill: parent; radius: height / 2; color: root.rail }
+                        Rectangle {
+                            height: parent.height; radius: height / 2
+                            width: Math.max(0, Math.min(1, root.pillValue / root.pillTop)) * parent.width
+                            color: root.pillIcon === "mute" ? root.sub : root.accent
+                            Behavior on width { NumberAnimation { duration: 90 } }
+                        }
+                    }
+                    Text {
+                        text: root.pillText
+                        textFormat: Text.PlainText
+                        width: root.pillValue >= 0 ? 76 * root.k : Math.min(implicitWidth, 900 * root.k)
+                        elide: Text.ElideRight
+                        color: root.ink
+                        anchors.verticalCenter: parent.verticalCenter
+                        font { family: "LINE Seed JP"; bold: true; pixelSize: 25 * root.k }
+                    }
+                    Repeater {
+                        model: root.pillKeys
+                        delegate: Row {
+                            required property var modelData
+                            spacing: 8 * root.k
+                            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                            Rectangle {
+                                width: Math.max(height, cap.implicitWidth + 18 * root.k); height: 34 * root.k; radius: height / 2
+                                color: root.ink
+                                Text { id: cap; anchors.centerIn: parent; text: modelData[0]; color: root.dark ? "#26262a" : "#ffffff"; font { family: "LINE Seed JP"; bold: true; pixelSize: 18 * root.k } }
+                            }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: modelData[1]; color: root.ink; font { family: "LINE Seed JP"; pixelSize: 20 * root.k } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- notification cards, top right, below the clock of the home screen
+    ListModel { id: cards }
+    property bool over: false
+    function at(id) { for (let i = 0; i < cards.count; i++) if (cards.get(i).nid === id) return i; return -1; }
+    function drop(id) { const i = at(id); if (i >= 0) cards.remove(i); }
+    function leave(id) { const i = at(id); if (i >= 0) cards.setProperty(i, "leaving", true); }
+    Timer {
+        interval: 250; repeat: true; running: cards.count > 0
+        onTriggered: {
+            for (let i = cards.count - 1; i >= 0; i--) {
+                const c = cards.get(i);
+                if (c.leaving) { if (c.age < 0) cards.remove(i); else cards.setProperty(i, "age", -1); }
+                else if (!root.over && !c.urgent) {
+                    cards.setProperty(i, "age", c.age + 250);
+                    if (c.age + 250 >= 7000) cards.setProperty(i, "leaving", true);
+                }
+            }
+        }
+    }
+    Instantiator {
+        active: cards.count > 0
+        onActiveChanged: root.over = false
+        delegate: Window {
+            visible: true
+            flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+            color: "transparent"
+            width: 520 * root.k
+            height: Math.max(1, stack.height)
+            x: root.area.x + root.area.width - width - 24 * root.k
+            y: root.area.y + 150 * root.k
+            HoverHandler { onHoveredChanged: root.over = hovered }
+            Column {
+                id: stack
+                width: parent.width
+                spacing: 12 * root.k
+                move: Transition { NumberAnimation { properties: "y"; duration: 180; easing.type: Easing.OutCubic } }
+                Repeater { model: cards; delegate: noteView }
+            }
+        }
+    }
+
+    Component {
+        id: noteView
+        Item {
+            id: note
+            required property int nid
+            required property string app
+            required property string title
+            required property string body
+            required property string pic
+            required property bool urgent
+            required property string acts
+            required property bool leaving
+            readonly property var buttons: JSON.parse(acts)
+            readonly property real k: root.k
+            property bool ready: false
+            Component.onCompleted: ready = true
+            width: parent ? parent.width : 0
+            height: card.height
+            Rectangle {
+                id: card
+                width: parent.width
+                height: words.height + 36 * note.k
+                x: note.ready && !note.leaving ? 0 : 80 * note.k
+                opacity: note.ready && !note.leaving ? 1 : 0
+                Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                Behavior on opacity { NumberAnimation { duration: 160 } }
+                radius: 24 * note.k
+                color: root.bg
+                border.width: note.urgent ? 3 * note.k : hot.containsMouse ? 3 * note.k : 1
+                border.color: note.urgent ? "#ff6b74" : hot.containsMouse ? root.accent : root.rail
+                MouseArea {
+                    id: hot
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: { root.run("note:" + note.nid, ""); root.leave(note.nid); }
+                }
+                Image {
+                    id: face
+                    x: 20 * note.k; y: 20 * note.k
+                    width: 60 * note.k; height: width
+                    source: note.pic
+                    sourceSize: Qt.size(120, 120)
+                    fillMode: Image.PreserveAspectFit
+                    visible: status === Image.Ready
+                }
+                Glyph { anchors.fill: face; anchors.margins: 8 * note.k; visible: !face.visible; name: "info"; ink: root.sub }
+                Column {
+                    id: words
+                    x: 98 * note.k; y: 18 * note.k
+                    width: parent.width - x - 60 * note.k
+                    spacing: 4 * note.k
+                    Text { width: parent.width; text: note.app; visible: text !== "" && text !== note.title; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.sub; font { family: "LINE Seed JP"; pixelSize: 17 * note.k } }
+                    Text { width: parent.width; text: note.title; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.ink; font { family: "LINE Seed JP"; bold: true; pixelSize: 22 * note.k } }
+                    Text { width: parent.width; text: note.body; visible: text !== ""; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; color: root.ink; font { family: "LINE Seed JP"; pixelSize: 19 * note.k } }
+                    Row {
+                        visible: note.buttons.length > 0
+                        topPadding: 8 * note.k
+                        spacing: 10 * note.k
+                        Repeater {
+                            model: note.buttons
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: Math.min(170 * note.k, word.implicitWidth + 36 * note.k); height: 42 * note.k; radius: height / 2
+                                color: press.containsMouse ? root.accent : root.rail
+                                Text { id: word; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 24 * note.k); elide: Text.ElideRight; text: modelData.label; textFormat: Text.PlainText; color: press.containsMouse ? "#ffffff" : root.ink; font { family: "LINE Seed JP"; bold: true; pixelSize: 18 * note.k } }
+                                MouseArea { id: press; anchors.fill: parent; hoverEnabled: true; onClicked: { root.run("note:" + note.nid, modelData.key); root.leave(note.nid); } }
+                            }
+                        }
+                    }
+                }
+                Glyph { name: "close"; ink: shut.containsMouse ? root.accent : root.sub; width: 26 * note.k; height: width; x: parent.width - width - 18 * note.k; y: 18 * note.k }
+                MouseArea { id: shut; hoverEnabled: true; width: 60 * note.k; height: width; x: parent.width - width; onClicked: { root.run("noteclose:" + note.nid, ""); root.leave(note.nid); } }
+            }
+        }
+    }
+
+    component Glyph: Canvas {
+        property string name
+        property color ink
+        onNameChanged: requestPaint()
+        onInkChanged: requestPaint()
+        onPaint: {
+            const c = getContext("2d");
+            c.reset();
+            c.scale(width / 24, width / 24);
+            c.strokeStyle = ink;
+            c.lineWidth = 1.9;
+            c.lineCap = "round";
+            c.lineJoin = "round";
+            const mic = "M12 3.5a2.7 2.7 0 0 1 2.7 2.7v5a2.7 2.7 0 0 1-5.4 0v-5a2.7 2.7 0 0 1 2.7-2.7M6 11.5a6 6 0 0 0 12 0M12 17.5v3";
+            const paths = {
+                sound: "M4 9.5v5h3.5l4.5 4v-13l-4.5 4zM15.5 9c1.5 1.8 1.5 4.2 0 6M18 6.5c3 3.2 3 7.8 0 11",
+                mute: "M4 9.5v5h3.5l4.5 4v-13l-4.5 4zM16 9.5l5 5M21 9.5l-5 5",
+                sun: "M12 8a4 4 0 1 0 .01 0M12 3v1.5M12 19.5v1.5M3 12h1.5M19.5 12h1.5M5.6 5.6l1 1M17.4 17.4l1 1M5.6 18.4l1-1M17.4 6.6l1-1",
+                mic: mic, micoff: mic + "M4 4l16 16",
+                pointer: "M6 3.5l12.500 8.500l-5.500 1l3 6l-2.500 1.200l-3-6l-4.500 3.800z",
+                info: "M12 3.500a8.500 8.500 0 1 0 .01 0M12 11v5.500M12 7.500v.1",
+                close: "M6 6l12 12M18 6L6 18",
+            };
+            if (!paths[name]) return;
+            c.beginPath();
+            c.path = paths[name];
+            c.stroke();
+        }
+    }
+}

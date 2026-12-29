@@ -11,7 +11,7 @@ const MARGIN := 120.0
 
 var col: Dictionary = LIGHT
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, pins = []}
 var cfg_path := ""
 var backend := ""
 var apps := []
@@ -72,6 +72,9 @@ var pad_t := 0.0
 var players := {}
 var pending := {}
 var quiet := true
+var cursor_on := false       # the pad is driving the mouse pointer (backend/pad.py)
+var task_focus := ""         # window to select when the open-apps page appears
+var task_back := ""          # app to return to when Select is pressed again
 var sandbox := ""
 var lib := {}                # page name -> Library
 var thumb_queue := []        # [item, path] waiting for a thumbnail
@@ -245,7 +248,7 @@ func act(a: String) -> void:
 func _input(e: InputEvent) -> void:
 	if e is InputEventJoypadButton:
 		get_viewport().set_input_as_handled()
-		if sandbox != "" or not Input.is_joy_known(e.device):
+		if not pad_ok(e.device):
 			return
 		if e.pressed and e.button_index == JOY_BUTTON_GUIDE:
 			if active:
@@ -324,7 +327,7 @@ func _process(dt: float) -> void:
 	var d := Vector2i.ZERO
 	for j in Input.get_connected_joypads():
 		# Virtual mice (e.g. Sunshine's) can show up as unmapped joypads.
-		if sandbox != "" or not Input.is_joy_known(j):
+		if not pad_ok(j):
 			continue
 		var x := Input.get_joy_axis(j, JOY_AXIS_LEFT_X)
 		var y := Input.get_joy_axis(j, JOY_AXIS_LEFT_Y)
@@ -347,8 +350,14 @@ func _process(dt: float) -> void:
 			move(d)
 
 func move(d: Vector2i) -> void:
+	if d == Vector2i.ZERO:
+		return
+	var f := get_viewport().gui_get_focus_owner()
 	if d.x: act("ui_left" if d.x < 0 else "ui_right")
 	elif d.y: act("ui_up" if d.y < 0 else "ui_down")
+	# A thud when there is nothing further that way (once, not while held).
+	if f and pad_t > 0.2 and f == get_viewport().gui_get_focus_owner() and not (f is Item and (f.kind == "viewer" or (f.control == "slider" and d.x))):
+		cmd("buzz:edge")
 
 func back() -> void:
 	if page == "stage":
@@ -663,7 +672,7 @@ func windows_of(app_id: String) -> Array:
 func fill_tasks() -> void:
 	var f := get_viewport().gui_get_focus_owner()
 	var at := f.get_index() if f is Item and f.kind == "task" else 0
-	var keep: String = f.data.id if f is Item and f.kind == "task" else ""
+	var keep: String = f.data.id if f is Item and f.kind == "task" else task_focus
 	clear(tasks)
 	tasks_empty.visible = windows.is_empty()
 	var target: Item
@@ -860,7 +869,15 @@ func show_cat(i: int) -> void:
 				cfg.swap = not cfg.swap
 				upd(s, cfg.swap)
 				save()
+				send_pad()
 				hints.queue_redraw())
+			var b := add_row("コントローラーの振動", "slider", cfg.rumble, "0%にすると振動しません")
+			b.adjusted.connect(func(v):
+				cfg.rumble = v
+				save()
+				send_pad()
+				cmd("buzz:ok"))
+			add_row("カーソル操作", "value", "左スティックを押し込むと切り替え")
 			var path := OS.get_environment("HOME") + "/.config/autostart/tile-home.desktop"
 			var a := add_row("ログインしたら自動で開く", "toggle", FileAccess.file_exists(path))
 			a.pressed.connect(func():
@@ -1128,6 +1145,7 @@ func start_shell() -> void:
 			var e = JSON.parse_string(l)
 			if e is Dictionary:
 				on_shell.call_deferred(e))
+	send_pad()
 
 func cmd(c: String) -> void:
 	if pipe:
@@ -1172,6 +1190,26 @@ func on_shell(e: Dictionary) -> void:
 				fill_dock()
 			elif split.is_empty():
 				drop_pair()
+		"cursor":
+			cursor_on = e.on
+			hints.queue_redraw()
+		"tasks":
+			# Select: the open apps; pressed again, back to where it was pressed.
+			var here: Array = windows.map(func(w): return w.id)
+			if page == "tasks":
+				if task_back in here:
+					switch_to(task_back)
+				else:
+					go("home")
+			else:
+				var last := recent.filter(func(r): return r in here)
+				var in_app := page == "stage" and stage_id != ""
+				task_back = stage_id if in_app else ""
+				task_focus = last[1] if in_app and last.size() > 1 else (last[0] if last.size() else "")
+				if page == "stage":
+					leave_stage(false)
+				go("tasks")
+				task_focus = ""
 		"settings":
 			if page == "stage":
 				leave_stage(false)
@@ -1934,6 +1972,10 @@ func draw_hints() -> void:
 			h.append(["Ctrl + Enter", "並べて開く", func():
 				ctrl_next = true
 				act("ui_accept")])
+	if pad and page == "home":
+		h.append(["L3", "カーソル", func(): pass])
+	if pad and page in ["home", "tasks"]:
+		h.append(["SELECT", "開いているアプリ" if page == "home" else "もとの画面", func(): cmd("tasks")])
 	if page == "files":
 		h.append(["Y" if pad else "S", "名前順にする" if lib.files.newest else "新しい順にする", sort_files])
 	if page == "apps" or lib.has(page):
@@ -1955,6 +1997,23 @@ func draw_hints() -> void:
 		say(hints, Item.BOLD, k[0], Vector2(x + (bw - w) / 2, y + 45), 20, col.bg)
 		hint_hits.append([Rect2(x - 12, y + 4, right - x + 24, 70), k[2]])
 		x -= 36
+
+func pad_ok(j: int) -> bool:
+	if sandbox != "" or cursor_on or not Input.is_joy_known(j):
+		return false
+	# Steam mirrors every pad as a virtual one; listening to both would act twice.
+	if steam_mirror(j):
+		for o in Input.get_connected_joypads():
+			if o != j and Input.is_joy_known(o) and not steam_mirror(o):
+				return false
+	return true
+
+func steam_mirror(j: int) -> bool:
+	var i := Input.get_joy_info(j)
+	return int(i.get("vendor_id", 0)) == 0x28de and int(i.get("product_id", 0)) == 0x11ff
+
+func send_pad() -> void:
+	cmd("pad:%d:%d" % [int(cfg.rumble), 1 if cfg.swap else 0])
 
 func has_pad() -> bool:
 	for j in Input.get_connected_joypads():
@@ -1981,6 +2040,8 @@ func make_sounds() -> void:
 		players[s[0]] = p
 
 func sound(n: String) -> void:
+	if active:
+		cmd("buzz:" + n)
 	if cfg.sounds and active:
 		players[n].play()
 
