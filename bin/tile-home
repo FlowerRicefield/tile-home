@@ -2,7 +2,7 @@
 # Start Tile Home, or bring it to the front if it is already running.
 D="$HOME/.local/share/tile-home"
 if pgrep -u "$(id -u)" -x tile-home.bin >/dev/null; then
-	exec python3 "$D/th.py" raise
+	exec /usr/bin/python3 "$D/th.py" raise
 fi
 export TILE_HOME_BACKEND="$D/th.py"
 exec "$D/tile-home.bin" --main-pack "$D/tile-home.pck" "$@"
