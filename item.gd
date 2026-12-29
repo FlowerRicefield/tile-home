@@ -34,6 +34,9 @@ var halo: ColorRect            # the frame, while this item has the focus
 var halo_at := Vector4.ZERO    # where it is now: centre and half size, in our coordinates
 var halo_r := 0.0
 var halo_from := Vector4.ZERO  # where this slide began
+var halo_grown := 1.0          # 0: a small ball in flight, 1: the full frame, a bit more while it pops
+var halo_push := 0.0           # how fast that changes
+var halo_big := Vector3.ZERO   # half size and radius it grows to
 var halo_still := false        # appears in place instead of sliding in
 var thumb: Texture2D
 var dragging := false
@@ -244,6 +247,11 @@ func show_halo(still: bool) -> void:
 		var p: Vector2 = Vector2(last.at.x, last.at.y) - global_position
 		halo_at = Vector4(p.x, p.y, last.at.z, last.at.w)
 		halo_r = last.r
+	var g := halo_goal()
+	halo_big = Vector3(g.z, g.w, halo_shape()[1] + 11)
+	if not halo_still:
+		halo_grown = minf(last.grown, 1.0)
+		halo_big = last.big
 	halo_from = halo_at
 	draw_halo(halo_at, halo_r)
 
@@ -261,14 +269,19 @@ func move_halo(dt: float) -> void:
 		dt = clampf(dt, 0.0001, 0.034)
 		var was := halo_at
 		var was_r := halo_r
-		var k := 1.0 - exp(-main.HALO_PULL * dt)
-		halo_at = halo_at.lerp(goal, k)
-		halo_r = lerpf(halo_r, rad, k)
-		if halo_at.distance_to(goal) < 0.5:
-			halo_at = goal
-			halo_r = rad
-			was = goal
-			was_r = rad
+		if main.cfg.ball:
+			fly_ball(goal, rad, dt)
+		else:
+			var k := 1.0 - exp(-main.HALO_PULL * dt)
+			halo_at = halo_at.lerp(goal, k)
+			halo_r = lerpf(halo_r, rad, k)
+			halo_grown = 1.0
+			halo_big = Vector3(goal.z, goal.w, rad)
+			if halo_at.distance_to(goal) < 0.5:
+				halo_at = goal
+				halo_r = rad
+				was = goal
+				was_r = rad
 		# Motion blur: the way it went while the "shutter" was open.
 		# Never from before the start, and short enough that the frame stays easy to follow.
 		var step := was.distance_to(halo_at)
@@ -276,20 +289,49 @@ func move_halo(dt: float) -> void:
 		if step > 0.01:
 			open = minf(main.shutter() / dt, minf(halo_from.distance_to(halo_at), 90.0) / step)
 		draw_halo(halo_at + (was - halo_at) * open, halo_r + (was_r - halo_r) * open)
-	main.halo_last = {at = halo_at + Vector4(global_position.x, global_position.y, 0, 0), r = halo_r, page = main.page, overlay = main.overlay, time = Time.get_ticks_msec()}
+	main.halo_last = {at = halo_at + Vector4(global_position.x, global_position.y, 0, 0), r = halo_r, grown = halo_grown, big = halo_big, page = main.page, overlay = main.overlay, time = Time.get_ticks_msec()}
+
+func fly_ball(goal: Vector4, rad: float, dt: float) -> void:
+	# The frame shrinks to a ball, flies over and pops open. A new target in between just
+	# redirects it: while a direction is held it stays a ball.
+	var left := Vector2(goal.x - halo_at.x, goal.y - halo_at.y) * exp(-main.BALL_PULL * dt)
+	if left.length() < 0.3:
+		left = Vector2.ZERO
+	halo_big = halo_big.lerp(Vector3(goal.z, goal.w, rad), 1.0 - exp(-30.0 * dt))
+	var way := Vector2(goal.x - halo_from.x, goal.y - halo_from.y).length()
+	if left.length() > maxf(way * 0.1, 6.0):
+		halo_grown *= exp(-38.0 * dt)
+		halo_push = 0.0
+	else:
+		# A spring that overshoots once. Small steps keep it the same at any frame rate.
+		for _i in 4:
+			halo_push += ((1.0 - halo_grown) * 1500.0 - halo_push * 42.0) * dt / 4
+			halo_grown += halo_push * dt / 4
+		if left == Vector2.ZERO and absf(1.0 - halo_grown) < 0.002 and absf(halo_push) < 0.1:
+			halo_grown = 1.0
+			halo_push = 0.0
+			halo_big = Vector3(goal.z, goal.w, rad)
+	# Popping past the full size by a few pixels, not by a share of a wide row.
+	var g := minf(halo_grown, 1.0)
+	var over := maxf(halo_grown - 1.0, 0.0) * 90.0
+	halo_at = Vector4(goal.x - left.x, goal.y - left.y, lerpf(main.BALL, halo_big.x, g) + over, lerpf(main.BALL, halo_big.y, g) + over)
+	halo_r = lerpf(main.BALL, halo_big.z, g) + over
 
 func draw_halo(from: Vector4, from_r: float) -> void:
 	var a := Rect2(from.x - from.z, from.y - from.w, from.z * 2, from.w * 2)
 	var b := Rect2(halo_at.x - halo_at.z, halo_at.y - halo_at.w, halo_at.z * 2, halo_at.w * 2)
-	var r := a.merge(b).grow(2)
+	var r := a.merge(b).grow(7)
 	halo.position = r.position
 	halo.size = r.size
 	var m: ShaderMaterial = halo.material
+	m.set_shader_parameter("rim", 4.0 * clampf((1.0 - halo_grown) * 1.6, 0, 1))
+	m.set_shader_parameter("rim_tint", main.col.card)
 	m.set_shader_parameter("origin", r.position)
 	m.set_shader_parameter("extent", r.size)
 	m.set_shader_parameter("a_box", from)
 	m.set_shader_parameter("b_box", halo_at)
 	m.set_shader_parameter("radius", Vector2(from_r, halo_r))
+	m.set_shader_parameter("width", lerpf(minf(halo_at.z, halo_at.w) + 1.0, 6.0, clampf(halo_grown * 2.2, 0, 1)))    # the ball is solid
 	m.set_shader_parameter("tint", main.col.accent.lerp(main.col.accent2, 0.5 + 0.5 * sin(pulse * 4.0)))
 
 func ring(r: Rect2, rad: float) -> void:

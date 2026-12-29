@@ -2,6 +2,8 @@ extends Control
 # Tile Home: a console-style home screen for the Linux desktop.
 
 const HALO_PULL := 22.0     # how eagerly the frame follows the selection
+const BALL := 15.0          # radius of the frame as a ball in flight
+const BALL_PULL := 21.0
 const FLY := 0.32            # seconds a tile takes to become an app, and back
 const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
 const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
@@ -17,7 +19,7 @@ const MARGIN := 120.0
 
 var col: Dictionary = LIGHT
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, ball = true, pins = []}
 var cfg_path := ""
 var backend := ""
 var apps := []
@@ -1033,6 +1035,11 @@ func show_cat(i: int) -> void:
 				save()
 				send_pad()
 				cmd("buzz:ok"))
+			var bl := add_row("選択の枠をボールにして飛ばす", "toggle", cfg.ball, "オフにすると、枠の形のまま滑ります")
+			bl.pressed.connect(func():
+				cfg.ball = not cfg.ball
+				upd(bl, cfg.ball)
+				save())
 			var mb := add_row("動きのぼかし", "slider", cfg.blur, "アプリを開いたり戻ったりするときの残像。0%で使いません")
 			mb.adjusted.connect(func(v):
 				cfg.blur = v
