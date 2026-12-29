@@ -23,9 +23,16 @@ WHEEL, HWHEEL, WHEEL_HI, HWHEEL_HI = 8, 6, 11, 12
 STEAM_VIRTUAL = "28de:11ff"
 # Short kicks feel like a click, long ones like a phone buzzing: the motors are spinning weights,
 # so they are cut off before they really get going. The weak motor is the crisp one.
-# kind: (strong motor, weak motor, milliseconds, times)
-RUMBLE = {"move": (0, .55, 17, 1), "ok": (.15, .85, 24, 1), "back": (0, .7, 20, 1), "edge": (.45, 0, 26, 1),
-          "press": (.15, .85, 22, 1), "release": (0, .6, 16, 1), "mode": (.1, .8, 22, 2), "note": (0, .7, 22, 2)}
+# The strong motor sits in the left grip and the weak one in the right, so "<" kinds are felt left
+# and ">" kinds right. The left one is heavier and needs a little longer to be felt.
+# kind: (left motor, right motor, milliseconds, times)
+RUMBLE = {"move": (.25, .4, 17, 1), "move<": (.48, 0, 20, 1), "move>": (0, .6, 17, 1),
+          "edge": (.4, .5, 26, 1), "edge<": (.65, 0, 28, 1), "edge>": (0, .9, 26, 1),
+          "ok": (0, .9, 24, 1), "back": (0, .7, 20, 1), "note": (0, .7, 22, 2), "mode": (.55, 0, 24, 2),
+          "press": (0, .9, 22, 1), "release": (0, .6, 16, 1), "scroll": (0, .42, 12, 1),
+          "tick": (.38, 0, 16, 1), "rim": (.65, 0, 28, 1)}
+FINE = ("tick", "scroll")    # these come in rows and give way to everything else
+TICK, NOTCH = 110, 120       # pixels of travel per tick, wheel units per scroll tick
 GAP = 70     # milliseconds before each kick of a double one
 
 
@@ -90,28 +97,20 @@ class Device:
             pass
         self.grabbed = on
 
-    def upload(self, strength):
-        for kind, (strong, weak, ms, times) in RUMBLE.items():
-            k = strength / 100 * 1.6
-            level = [min(0xFFFF, int(v * k * 0xFFFF)) for v in (strong, weak)]
-            if self.fake:
-                self.effects[kind] = kind
-                continue
-            buf = bytearray(struct.pack("<HhHHHHH2xHH28x", 0x50, self.effects.get(kind, -1), 0, 0, 0, ms, GAP if times > 1 else 0, *level))
-            try:
-                fcntl.ioctl(self.fd, 0x40304580, buf)
-                self.effects[kind] = struct.unpack_from("<h", buf, 2)[0]
-            except OSError:
-                return
-
-    def play(self, kind):
-        if kind not in self.effects:
-            return
+    def play(self, kind, strength):
         if self.fake:
             self.log.write(f"buzz {kind}\n")
             return
+        left, right, ms, times = RUMBLE[kind]
+        side = "right" if right else "left"
+        level = [min(0xFFFF, int(v * strength / 100 * 1.6 * 0xFFFF)) for v in (left, right)]
+        # A pad has only 16 effect slots for everyone, games included: use one per side.
+        buf = bytearray(struct.pack("<HhHHHHH2xHH28x", 0x50, self.effects.get(side, -1), 0, 0, 0, ms,
+                                    GAP if times > 1 else 0, *level))
         try:
-            os.write(self.fd, EVENT.pack(0, 0, EV_FF, self.effects[kind], RUMBLE[kind][3]))
+            fcntl.ioctl(self.fd, 0x40304580, buf)
+            self.effects[side] = struct.unpack_from("<h", buf, 2)[0]
+            os.write(self.fd, EVENT.pack(0, 0, EV_FF, self.effects[side], times))
         except OSError:
             pass
 
@@ -195,7 +194,10 @@ class Pads(threading.Thread):
         self.devs = []
         self.mouse = None
         self.used = 0.0           # when a pad was last touched
-        self.buzzed = 0.0
+        self.buzzed = {}          # when each side last did something
+        self.rim = (0, 0)         # screen edge the pointer is at, from shell.js
+        self.travel = 0.0
+        self.wheel = 0
         self.hold = 0.0           # Select went down at this time, during a game
         self.rest = [0.0] * 4     # fractions of pixels / wheel steps still to send
         self.lock = threading.Lock()
@@ -206,17 +208,25 @@ class Pads(threading.Thread):
         self.swap = swap
         with self.lock:
             self.strength = max(0, min(100, strength))
-            for d in self.devs:
-                d.upload(self.strength)
 
     def buzz(self, kind):
         now = time.monotonic()
-        if not self.strength or now - self.used > (60 if kind == "note" else 1.5) or now - self.buzzed < .03:
+        if kind not in RUMBLE or not self.strength or now - self.used > (60 if kind == "note" else 1.5):
             return
-        self.buzzed = now
+        side = "right" if RUMBLE[kind][1] else "left"
+        if kind not in ("press", "release") and now - self.buzzed.get(side, 0) < (.07 if kind in FINE else .03):
+            return
+        self.buzzed[side] = now
         with self.lock:
             for d in self.devs:
-                d.play(kind)
+                d.play(kind, self.strength)
+
+    def at_rim(self, x, y):
+        """The pointer reached or left an edge of the screen."""
+        hit = (x and x != self.rim[0]) or (y and y != self.rim[1])
+        self.rim = (x, y)
+        if hit and self.cursor:
+            self.buzz("rim")
 
     # --- devices
 
@@ -252,7 +262,6 @@ class Pads(threading.Thread):
                 except OSError:
                     continue
                 with self.lock:
-                    d.upload(self.strength)
                     self.devs.append(d)
         if self.devs and not self.mouse:
             try:
@@ -276,6 +285,7 @@ class Pads(threading.Thread):
             return
         self.cursor = on
         self.rest = [0.0] * 4
+        self.travel, self.wheel, self.rim = 0.0, 0, (0, 0)
         if self.mouse:
             self.mouse.release()
         self.on(f"cursor:{int(on)}")
@@ -300,15 +310,19 @@ class Pads(threading.Thread):
                 self.mouse.key(held[code], down)
             elif down and code in (LB, RB):
                 self.mouse.tap(CTRL, PGUP if code == LB else PGDN)
+                self.buzz("move<" if code == LB else "move>")
             elif down and code == START:
                 self.on("quick")
-            if code in (click, X):
+                self.buzz("ok")
+            if code in held:
                 self.buzz("press" if down else "release")   # both halves, like a trackpad
 
     def hat(self, code, v):
         neg, pos = (KLEFT, KRIGHT) if code == HATX else (UP, DOWN)
         self.mouse.key(neg, v < 0)
         self.mouse.key(pos, v > 0)
+        if v:
+            self.buzz("move<")
 
     def glide(self, dt):
         """Left stick moves, right stick scrolls, left trigger slows down."""
@@ -328,6 +342,16 @@ class Pads(threading.Thread):
             out = [(EV_REL, c, s) for c, s in zip((0, 1, HWHEEL_HI, WHEEL_HI), step) if s]
             if out:
                 self.mouse.send(*out)
+            # Pushing against the edge of the screen moves nothing, so it does not tick either.
+            dx, dy = (0 if v * r > 0 else v for v, r in zip(step, self.rim))
+            self.travel += (dx * dx + dy * dy) ** .5
+            self.wheel += abs(step[2]) + abs(step[3])
+            if self.travel >= TICK:
+                self.travel = 0.0
+                self.buzz("tick")
+            if self.wheel >= NOTCH:
+                self.wheel = 0
+                self.buzz("scroll")
         return moving
 
     def run(self):

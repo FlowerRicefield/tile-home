@@ -72,6 +72,7 @@ var pad_t := 0.0
 var players := {}
 var pending := {}
 var quiet := true
+var pad_side := ""          # "<" or ">": the hand that should feel the current move
 var cursor_on := false       # the pad is driving the mouse pointer (backend/pad.py)
 var task_focus := ""         # window to select when the open-apps page appears
 var task_back := ""          # app to return to when Select is pressed again
@@ -353,11 +354,13 @@ func move(d: Vector2i) -> void:
 	if d == Vector2i.ZERO:
 		return
 	var f := get_viewport().gui_get_focus_owner()
+	pad_side = ["<", "", ">"][d.x + 1]
 	if d.x: act("ui_left" if d.x < 0 else "ui_right")
 	elif d.y: act("ui_up" if d.y < 0 else "ui_down")
 	# A thud when there is nothing further that way (once, not while held).
 	if f and pad_t > 0.2 and f == get_viewport().gui_get_focus_owner() and not (f is Item and (f.kind == "viewer" or (f.control == "slider" and d.x))):
-		cmd("buzz:edge")
+		cmd("buzz:edge" + pad_side)
+	pad_side = ""
 
 func back() -> void:
 	if page == "stage":
@@ -717,6 +720,11 @@ func close_windows(ids: Array) -> void:
 		cmd("close:" + id)
 
 func switch_tab(d: int) -> void:
+	pad_side = "<" if d < 0 else ">"
+	turn_tab(d)
+	pad_side = ""
+
+func turn_tab(d: int) -> void:
 	if lib.has(page) and not overlay:
 		lib[page].switch_tab(d)
 		return
@@ -2041,7 +2049,7 @@ func make_sounds() -> void:
 
 func sound(n: String) -> void:
 	if active:
-		cmd("buzz:" + n)
+		cmd("buzz:" + n + (pad_side if n == "move" else ""))
 	if cfg.sounds and active:
 		players[n].play()
 

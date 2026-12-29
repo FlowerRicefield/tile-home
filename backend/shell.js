@@ -415,9 +415,27 @@ function removed(w) {
 
 function find(k) { return workspace.windowList().find(w => id(w) === k); }
 
+// While the gamepad drives the pointer: tell it when the pointer reaches an edge of the screen.
+let rimOn = false, rimX = 0, rimY = 0;
+function rim() {
+    const p = workspace.cursorPos, s = workspace.virtualScreenSize;
+    const side = (v, size) => v <= 1 ? -1 : v >= size - 2 ? 1 : 0;
+    const x = side(p.x, s.width), y = side(p.y, s.height);
+    if (x === rimX && y === rimY) return;
+    rimX = x;
+    rimY = y;
+    emit({ev: "rim", x: x, y: y});
+}
+
 function command(c) {
     const i = c.indexOf(":"), name = i < 0 ? c : c.slice(0, i), arg = i < 0 ? "" : c.slice(i + 1);
     if (name === "home") goHome();
+    else if (name === "rim") {
+        if ((arg === "1") === rimOn) return;
+        rimOn = !rimOn;
+        rimX = rimY = 0;
+        if (rimOn) { workspace.cursorPosChanged.connect(rim); rim(); } else workspace.cursorPosChanged.disconnect(rim);
+    }
     else if (name === "toggle") {
         if (!paused && home && isHome(workspace.activeWindow)) emit({ev: "again"});
         else goHome();

@@ -85,6 +85,10 @@ class Shell(dbus.service.Object):
         if s.startswith('{"ev":"float"'):
             idle(lambda: mode("tile-home-float", "float.qml", "true" in s))
             return
+        if s.startswith('{"ev":"rim"'):
+            e = json.loads(s)
+            pads.at_rim(e["x"], e["y"])
+            return
         self.watch(json.loads(s))
         if s.startswith('{"ev":"front"'):
             return
@@ -260,6 +264,7 @@ def pad_event(what):
         if what.startswith("cursor:"):
             on = what[-1] == "1"
             say(json.dumps({"ev": "cursor", "on": on}))
+            shell.push("rim:" + what[-1])
             shell.show(t="cursor", on=on, swap=pads.swap, dark=dark())
         else:
             shell.push(what)
