@@ -14,3 +14,9 @@
 - `backend/shell.py`: 画面（Godot）とKWinの橋渡し。Tile Homeが終了・異常終了すると、ウィンドウを元の位置と枠に戻す。
 - `tabbox/`: Alt+Tabの見た目（KWinのウィンドウスイッチャー）。
 - `tests/vinput.py`: 仮想KWinの中で実際のキー・クリックを送るテスト用ツール。
+
+## 2つ並べる表示
+
+- 下部バーの「2つ並べる」で相手を選ぶ。マウスを乗せた側が選択され、`Shift+Space`で拡大 / 元に戻す。
+- `backend/keys.js`: `Shift+Space`の登録。2画面の間だけ読み込む（1画面では普通の空白のまま）。
+- `effect/`: 拡大縮小のアニメーション（KWinエフェクト）。Tile Homeの起動中だけ読み込む。

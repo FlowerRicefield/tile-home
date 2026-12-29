@@ -6,6 +6,10 @@ const BAR = 84;      // canvas px of the bottom bar; must match main.gd
 let home = true;     // home is showing (otherwise an app is)
 let paused = false;  // the plain KDE desktop is showing
 let cur = null, curId = "", prevId = "", curSince = 0;
+// Two apps side by side. slots[1] is null while the user is still choosing.
+const SPLIT_GAP = 16;
+let split = false, zoom = false, sel = 0, slots = [null, null];
+let keysOn = false, hoverSlot = -1, hoverFrom = {x: 0, y: 0};
 const saved = {};    // window id -> look before Tile Home changed it
 const tracked = {};
 const lifted = {};   // dialogs kept in front
@@ -16,12 +20,92 @@ function isApp(w) { return w && w.managed && w.pid > 0 && !w.popupWindow && w.no
 function homeWindow() { return workspace.windowList().find(isHome); }
 function emit(o) { callDBus("org.tilehome.Shell", "/Shell", "org.tilehome.Shell", "Event", JSON.stringify(o)); }
 
-function frame() {
+function screen() {
     const h = homeWindow();
-    const g = (h ? h.output : workspace.activeScreen).geometry;
-    const k = Math.min(g.width / 1920, g.height / 1080);
+    return (h ? h.output : workspace.activeScreen).geometry;
+}
+function scale() { return Math.min(screen().width / 1920, screen().height / 1080); }
+
+function frame() {
+    const g = screen(), k = scale();
     return {x: g.x + Math.round(GAP * k), y: g.y + Math.round(GAP * k),
             width: g.width - Math.round(2 * GAP * k), height: g.height - Math.round((GAP + BAR) * k)};
+}
+
+function slotOf(w) { return split && w ? slots.findIndex(s => s && id(s) === id(w)) : -1; }
+function pending() { return split && !slots[1]; }
+
+function half(i) {
+    const f = frame(), gap = Math.round(SPLIT_GAP * scale()), total = f.width - gap;
+    const min = slots.map(w => w && !w.deleted ? w.minSize.width : 0);
+    let left = Math.max(Math.round(total / 2), min[0]);       // even, unless an app needs more
+    if (total - left < min[1]) left = Math.max(min[0], total - min[1]);
+    return i === 0 ? {x: f.x, y: f.y, width: left, height: f.height}
+                   : {x: f.x + left + gap, y: f.y, width: total - left, height: f.height};
+}
+
+function frameFor(w) {
+    const i = slotOf(w);
+    return i < 0 || (zoom && i === sel) ? frame() : half(i);
+}
+
+function keys(on) {
+    // Shift+Space is only taken from apps while two of them are on screen.
+    if (on !== keysOn) { keysOn = on; emit({ev: "keys", on: on}); }
+}
+
+function layout() {
+    keys(split && !home && !pending());
+    if (!split) { emit({ev: "layout", ids: []}); return; }
+    const g = screen(), k = scale();
+    const c = r => [(r.x - g.x) / k, (r.y - g.y) / k, r.width / k, r.height / k];
+    emit({ev: "layout", ids: slots.map(w => w ? id(w) : ""), sel: sel, zoom: zoom, pending: pending(),
+          cls: slots.map(w => w ? String(w.desktopFileName || w.resourceClass) : ""),
+          titles: slots.map(w => w ? w.caption : ""), rects: [c(half(0)), c(half(1))], full: c(frame())});
+}
+
+function endSplit() {
+    if (!split) return;
+    split = false;
+    zoom = false;
+    sel = 0;
+    slots = [null, null];
+    layout();
+}
+
+function raiseStage() {
+    // Home goes in front of every app that is not on stage, then the stage on top.
+    const h = homeWindow();
+    if (h) workspace.raiseWindow(h);
+    if (split && slots[1 - sel]) workspace.raiseWindow(slots[1 - sel]);
+    if (cur) workspace.raiseWindow(cur);
+}
+
+function toggleZoom() {
+    if (!split || pending() || home || paused) return;
+    zoom = !zoom;
+    workspace.raiseWindow(slots[sel]);
+    embed(slots[sel]);
+    if (workspace.activeWindow !== slots[sel]) workspace.activeWindow = slots[sel];
+    noteCursor();
+    layout();
+}
+
+function noteCursor() { hoverFrom = {x: workspace.cursorPos.x, y: workspace.cursorPos.y}; }
+
+function hover() {
+    if (!split || zoom || home || paused || !slots[1]) return;
+    const p = workspace.cursorPos;
+    const i = slots.findIndex(w => { const g = w.frameGeometry; return p.x >= g.x && p.x < g.x + g.width && p.y >= g.y && p.y < g.y + g.height; });
+    const entered = i !== hoverSlot;
+    hoverSlot = i;
+    if (i < 0 || i === sel) return;
+    // After Alt+Tab a nudge of the mouse must not undo the choice.
+    if (!entered && Math.abs(p.x - hoverFrom.x) + Math.abs(p.y - hoverFrom.y) < 60) return;
+    // Leave dialogs, open menus and full-screen video alone.
+    if (slotOf(workspace.activeWindow) < 0 || slots.some(w => w.fullScreen)) return;
+    if (workspace.stackingOrder.some(w => w.popupWindow && !w.deleted)) return;
+    workspace.activeWindow = slots[i];
 }
 
 function embed(w) {
@@ -31,7 +115,7 @@ function embed(w) {
     if (!w.noBorder) w.noBorder = true;
     w.keepAbove = true;
     if (w.maximizeMode) w.setMaximize(false, false);
-    const f = frame();
+    const f = frameFor(w);
     let width = f.width, height = f.height;
     if (!w.resizeable) { width = g.width; height = g.height; }
     if (w.maxSize.width > 0) width = Math.min(width, w.maxSize.width);
@@ -67,22 +151,48 @@ function stage(w) {
     emit({ev: "stage", id: id(w), cls: String(w.desktopFileName || w.resourceClass), title: w.caption, full: w.fullScreen});
 }
 
-function enter(w) {
-    if (id(w) === curId && !home && cur) return;   // focus came back after a click on the bar
-    prevId = curId;
-    curSince = Date.now();
+function enter(w, force) {
+    if (!force && id(w) === curId && !home && cur) return;   // focus came back after a click on the bar
+    const wasHome = home;
+    if (split) {
+        let i = slotOf(w);
+        if (i < 0 && wasHome) endSplit();          // another app was chosen from home
+        else {
+            if (i < 0) {                           // a third app takes the place beside the current one
+                i = pending() ? 1 : 1 - sel;
+                slots[i] = w;
+            }
+            sel = i;
+        }
+    }
+    if (id(w) !== curId) { prevId = curId; curSince = Date.now(); }
+    cur = w;
+    curId = id(w);
     if (home) {
         home = false;
         cover(true);
     }
-    cur = w;
-    curId = id(w);
+    if (split) for (const m of slots) if (m) embed(m);
     embed(w);
-    workspace.raiseWindow(w);
+    raiseStage();
+    noteCursor();
+    layout();
     stage(w);
 }
 
+function leaveSlot(i) {
+    // One of the pair is gone: the other gets the whole frame.
+    const other = slots[1 - i];
+    endSplit();
+    if (home) return;
+    if (other && !other.deleted) {
+        enter(other, true);
+        workspace.activeWindow = other;
+    } else goHome();
+}
+
 function goHome() {
+    if (pending()) endSplit();
     paused = false;
     home = true;
     cur = null;
@@ -94,6 +204,7 @@ function goHome() {
         workspace.activeWindow = h;
     }
     emit({ev: "home"});
+    if (split) { zoom = false; layout(); }
 }
 
 function later(ms, fn) {
@@ -120,10 +231,12 @@ function track(w) {
     tracked[id(w)] = true;
     w.fullScreenChanged.connect(() => {
         if (w.fullScreen) fillScreen(w);
-        if (!paused && id(w) === curId && !home) { embed(w); stage(w); } });
+        if (!paused && !home && (id(w) === curId || slotOf(w) >= 0)) { embed(w); if (id(w) === curId) stage(w); } });
     w.maximizedChanged.connect(() => { if (!paused && saved[id(w)]) embed(w); });
     w.interactiveMoveResizeFinished.connect(() => { if (!paused && saved[id(w)]) embed(w); });
-    w.minimizedChanged.connect(() => { if (!paused && !home && w.minimized && id(w) === curId) goHome(); });
+    w.minimizedChanged.connect(() => {
+        if (!paused && !home && w.minimized && slotOf(w) >= 0) leaveSlot(slotOf(w));
+        else if (!paused && !home && w.minimized && id(w) === curId) goHome(); });
 }
 
 function added(w) {
@@ -137,7 +250,7 @@ function added(w) {
         return;
     }
     track(w);
-    if (!paused) { embed(w); workspace.activeWindow = w; }
+    if (!paused) { if (!split) embed(w); workspace.activeWindow = w; }
     emit({ev: "list"});
 }
 
@@ -145,7 +258,7 @@ function activated(w) {
     if (paused || !w) return;
     if (isHome(w)) {
         // A click on the bottom bar: hand focus straight back to the app.
-        if (!home && cur) { workspace.raiseWindow(cur); workspace.activeWindow = cur; }
+        if (!home && cur) { raiseStage(); workspace.activeWindow = cur; }
         else if (!home) goHome();
     } else if (isApp(w)) {
         track(w);
@@ -159,6 +272,7 @@ function removed(w) {
     delete tracked[k];
     delete lifted[k];
     if (isHome(w) || !w.normalWindow) return;
+    if (slotOf(w) >= 0) { leaveSlot(slotOf(w)); emit({ev: "list"}); return; }
     // KWin may already have activated some other window; closing an app returns home.
     if (!paused && !home && (k === curId || (k === prevId && Date.now() - curSince < 250))) goHome();
     emit({ev: "list"});
@@ -183,7 +297,26 @@ function command(c) {
     } else if (name === "close") {
         const w = find(arg);
         if (w) w.closeWindow();
+    } else if (name === "split") {
+        if (cur && !home && !split && !cur.fullScreen) {
+            split = true;
+            zoom = false;
+            sel = 0;
+            slots = [cur, null];
+            raiseStage();
+            embed(cur);
+            layout();
+        }
+    } else if (name === "unsplit") {
+        if (split) {
+            const keep = zoom ? slots[sel] : slots[0];
+            endSplit();
+            if (!home) { enter(keep, true); workspace.activeWindow = keep; }
+        }
+    } else if (name === "zoom") {
+        toggleZoom();
     } else if (name === "desktop") {
+        endSplit();
         paused = true;
         home = false;
         cur = null;
@@ -209,6 +342,7 @@ function pump() {
 workspace.windowAdded.connect(added);
 workspace.windowRemoved.connect(removed);
 workspace.windowActivated.connect(activated);
+workspace.cursorPosChanged.connect(hover);
 for (const w of workspace.windowList()) if (isApp(w)) track(w);
 if (homeWindow()) goHome();
 pump();

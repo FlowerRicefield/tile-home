@@ -45,6 +45,12 @@ var tex_cache := {}
 const GAP := 12.0
 const BAR := 84.0
 var card: Item
+var split := {}              # last "layout" event while two apps are side by side
+var pair: Array = [null, null]   # stand-in cards behind the two apps
+var picker: Control
+var mark: Control            # highlight around the selected app
+var mark_rect := Rect2()
+var mark_tween: Tween
 var dock: Control
 var dock_items: Array[Item] = []
 var stage_app := {}
@@ -638,7 +644,7 @@ func fill_tasks() -> void:
 func switch_to(id: String) -> void:
 	for w in windows:
 		if w.id == id:
-			open_stage(w.app, w.title)
+			open_stage(w.app, w.title, id)
 			stage_id = id
 			await get_tree().create_timer(0.24).timeout
 			if page == "stage" and stage_id == id:
@@ -1090,10 +1096,19 @@ func on_shell(e: Dictionary) -> void:
 			stage_title = e.title
 			card.sub = ""
 			card.queue_redraw()
+			sync_split()
 			if not active:
 				OS.low_processor_usage_mode_sleep_usec = 100000 if e.full else 30000
 			fill_dock()
 			refresh_windows()
+		"layout":
+			var was := split
+			split = e if e.ids.size() else {}
+			if page == "stage":
+				sync_split(was)
+				fill_dock()
+			elif split.is_empty():
+				drop_pair()
 		"home":
 			if page == "stage":
 				leave_stage()
@@ -1118,26 +1133,176 @@ func build_stage() -> void:
 		var n := Time.get_datetime_dict_from_system()
 		var clock := "%d:%02d" % [n.hour, n.minute]
 		var w := Item.BOLD.get_string_size(clock, 0, -1, 30).x
-		say(dock, Item.BOLD, clock, Vector2(size.x - 32 - w, size.y - 31), 30, col.text))
+		say(dock, Item.BOLD, clock, Vector2(size.x - 32 - w, size.y - 31), 30, col.text)
+		if not split.is_empty() and not split.pending:
+			say(dock, Item.REG, "Shift+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 590, size.y - 34), 20, col.sub))
 	pages.stage.add_child(dock)
+	mark = Control.new()
+	mark.set_anchors_preset(PRESET_FULL_RECT)
+	mark.mouse_filter = MOUSE_FILTER_IGNORE
+	mark.visible = false
+	mark.draw.connect(func():
+		var s := StyleBoxFlat.new()
+		s.draw_center = false
+		s.border_color = col.accent
+		s.set_border_width_all(6)
+		s.set_corner_radius_all(14)
+		mark.draw_style_box(s, mark_rect.grow(7)))
+	pages.stage.add_child(mark)
+
+func make_card(a: Dictionary, title: String) -> Item:
+	var c := Item.new(self, "card", a.get("name", title))
+	c.focus_mode = FOCUS_NONE
+	c.mouse_filter = MOUSE_FILTER_IGNORE
+	c.data = {app = a}
+	pages.stage.add_child(c)
+	pages.stage.move_child(c, 0)
+	if not a.is_empty():
+		set_icon(c, a)
+	return c
 
 func set_card(a: Dictionary, title: String) -> void:
 	if card:
 		card.queue_free()
 	stage_app = a
-	card = Item.new(self, "card", a.get("name", title))
-	card.focus_mode = FOCUS_NONE
-	card.mouse_filter = MOUSE_FILTER_IGNORE
-	pages.stage.add_child(card)
-	pages.stage.move_child(card, 0)
-	if not a.is_empty():
-		set_icon(card, a)
+	card = make_card(a, title)
+
+func place(c: Item, r: Rect2) -> void:
+	c.position = r.position
+	c.size = r.size
 
 func card_rect(r: Rect2) -> void:
-	card.position = r.position
-	card.size = r.size
+	place(card, r)
 
-func open_stage(a: Dictionary, title: String) -> void:
+func fly(tw: Tween, c: Item, from: Rect2, to: Rect2, time: float) -> void:
+	place(c, from)
+	tw.tween_method(func(k: float): if is_instance_valid(c): place(c, Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, time)
+
+# --- two apps side by side
+
+func arr_rect(a: Array) -> Rect2:
+	return Rect2(a[0], a[1], a[2], a[3])
+
+func slot_rect(i: int) -> Rect2:
+	return arr_rect(split.full if split.zoom and split.sel == i else split.rects[i])
+
+func drop_pair() -> void:
+	for i in 2:
+		if pair[i]:
+			pair[i].queue_free()
+			pair[i] = null
+	close_picker()
+	if mark:
+		mark.visible = false
+
+func sync_split(was := {}) -> void:
+	card.visible = split.is_empty()
+	if split.is_empty():
+		drop_pair()
+		return
+	for i in 2:
+		if split.ids[i] == "":
+			continue
+		var a := app_for(split.cls[i])
+		if pair[i] and (pair[i].data.app != a or a.is_empty()):
+			pair[i].queue_free()
+			pair[i] = null
+		if not pair[i]:
+			pair[i] = make_card(a, split.titles[i])
+		pair[i].sub = ""
+		pair[i].visible = true
+		pair[i].modulate.a = 1
+		pair[i].queue_redraw()
+		place(pair[i], arr_rect(split.rects[i]))
+	if split.pending:
+		mark.visible = false
+		if not picker:
+			open_picker()
+		return
+	close_picker()
+	var to := slot_rect(int(split.sel))
+	if mark_tween:
+		mark_tween.kill()
+	if mark.visible and not was.is_empty():
+		# Keep pace with the window, which grows or shrinks over the same time.
+		var from := mark_rect
+		var zooming: bool = was.zoom != split.zoom
+		mark_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		mark_tween.tween_method(func(k: float):
+			mark_rect = Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))
+			mark.queue_redraw(), 0.0, 1.0, 0.26 if zooming else 0.12)
+	else:
+		mark_rect = to
+		mark.visible = true
+		mark.queue_redraw()
+
+func close_picker() -> void:
+	if picker:
+		picker.queue_free()
+		picker = null
+
+func open_picker() -> void:
+	var r := arr_rect(split.rects[1])
+	picker = Control.new()
+	picker.position = r.position
+	picker.size = r.size
+	pages.stage.add_child(picker)
+	var l := Label.new()
+	l.text = "となりに並べるアプリを選んでください"
+	l.add_theme_font_override("font", Item.BOLD)
+	l.add_theme_font_size_override("font_size", 28)
+	l.add_theme_color_override("font_color", col.text)
+	l.position = Vector2(16, 20)
+	picker.add_child(l)
+	var choices := []
+	for w in windows:
+		if w.id != split.ids[0]:
+			choices.append([w.app, w.app.get("name", w.title), w.id])
+	for id in cfg.pins:
+		if by_id.has(id) and windows_of(id).is_empty():
+			choices.append([by_id[id], by_id[id].name, ""])
+	var cols := maxi(1, int((r.size.x + 4) / 230))
+	for i in mini(choices.size(), cols * 4):
+		var c: Array = choices[i]
+		var it := Item.new(self, "cell", c[1])
+		it.on_press = true
+		it.focus_mode = FOCUS_NONE
+		it.selected = c[2] != ""
+		it.position = Vector2(12 + (i % cols) * 230, 84 + (i / cols) * 220)
+		it.size = Vector2(214, 204)
+		it.pressed.connect(func(): pick(it, c[0], c[1], c[2]))
+		picker.add_child(it)
+		if not c[0].is_empty():
+			icon_queue.append([it, c[0]])
+	picker.modulate.a = 0
+	create_tween().tween_property(picker, "modulate:a", 1.0, 0.25)
+
+func pick(it: Item, a: Dictionary, title: String, id: String) -> void:
+	var from := it.get_global_rect()
+	picker.visible = false       # stays allocated so that it is not opened again
+	pair[1] = make_card(a, title)
+	var c: Item = pair[1]
+	var tw := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	fly(tw, c, from, arr_rect(split.rects[1]), 0.24)
+	stage_n += 1
+	var n := stage_n
+	if id != "":
+		await get_tree().create_timer(0.24).timeout
+		cmd("activate:" + id)
+		return
+	if a.kind == "steam":
+		api(["launch-steam", a.appid])
+	else:
+		api(["launch", a.path])
+	await get_tree().create_timer(1.2).timeout
+	if is_instance_valid(c) and not split.is_empty() and split.pending:
+		c.sub = "開いています…"
+		c.queue_redraw()
+	await get_tree().create_timer(60.0 if a.kind == "steam" else 15.0).timeout
+	if n == stage_n and not split.is_empty() and split.pending:
+		cmd("unsplit")
+
+func open_stage(a: Dictionary, title: String, id := "") -> void:
 	# The pressed tile grows into the place where the app will appear.
 	var f := get_viewport().gui_get_focus_owner()
 	var from := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
@@ -1152,11 +1317,21 @@ func open_stage(a: Dictionary, title: String) -> void:
 	fill_dock()
 	old.visible = true
 	old.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
-	card_rect(from)
 	dock.modulate.a = 0
+	mark.visible = false
 	var to := stage_rect()
+	var slot: int = split.ids.find(id) if id != "" and not split.is_empty() else -1
+	for i in 2:
+		if pair[i]:
+			pair[i].visible = slot >= 0 and i != slot
+	if slot >= 0:
+		to = arr_rect(split.rects[slot])
 	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	stage_tween.tween_method(func(k: float): card_rect(Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, 0.24)
+	fly(stage_tween, card, from, to, 0.24)
+	if slot >= 0 and pair[1 - slot]:
+		place(pair[1 - slot], arr_rect(split.rects[1 - slot]))
+		pair[1 - slot].modulate.a = 0
+		stage_tween.tween_property(pair[1 - slot], "modulate:a", 1.0, 0.24)
 	stage_tween.tween_property(old, "modulate:a", 0.0, 0.18)
 	stage_tween.tween_property(dock, "modulate:a", 1.0, 0.24)
 	stage_tween.chain().tween_callback(func():
@@ -1170,34 +1345,49 @@ func open_stage(a: Dictionary, title: String) -> void:
 		old.modulate.a = 1)
 
 func leave_stage() -> void:
-	# The app shrinks back into its tile.
+	# Each app on stage shrinks back into its tile.
 	stage_n += 1
-	var a := stage_app
-	var target: Item
-	for t in tiles:
-		if t.data.get("id", "") == a.get("id", "-"):
-			target = t
+	var leaving := []        # [card, rect]
+	if split.is_empty() or split.pending:
+		leaving.append([card, stage_rect()])
+		card.visible = true
+		for i in 2:
+			if pair[i]:
+				pair[i].visible = false
+	else:
+		card.visible = false
+		for i in [1 - int(split.sel), int(split.sel)]:
+			if pair[i]:
+				pair[i].visible = not split.zoom or i == int(split.sel)
+				if pair[i].visible:
+					leaving.append([pair[i], slot_rect(i)])
+	close_picker()
+	mark.visible = false
 	pages.home.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 	go("home")
 	stage_id = ""
-	if target:
-		quiet = true
-		target.grab_focus()
 	pages.stage.visible = true
-	card.sub = ""
-	var from := stage_rect()
-	card_rect(from)
-	# Wait for the tile row to finish scrolling before aiming at the tile.
-	var to := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
-	if target:
-		var x := row.position.x + target.position.x
-		x = clampf(x, MARGIN, size.x - MARGIN - TILE)
-		to = Rect2(x, row.position.y, TILE, TILE)
 	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	stage_tween.tween_method(func(k: float): card_rect(Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, 0.26)
+	for l in leaving:
+		var c: Item = l[0]
+		var target: Item
+		for t in tiles:
+			if t.data.get("id", "") == c.data.app.get("id", "-"):
+				target = t
+		if target:
+			quiet = true
+			target.grab_focus()
+		c.sub = ""
+		c.modulate.a = 1
+		# Aim at where the tile will be once the row has finished scrolling.
+		var to := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
+		if target:
+			var x := clampf(row.position.x + target.position.x, MARGIN, size.x - MARGIN - TILE)
+			to = Rect2(x, row.position.y, TILE, TILE)
+		fly(stage_tween, c, l[1], to, 0.26)
+		if not target:
+			stage_tween.tween_property(c, "modulate:a", 0.0, 0.26)
 	stage_tween.tween_property(dock, "modulate:a", 0.0, 0.15)
-	if not target:
-		stage_tween.tween_property(card, "modulate:a", 0.0, 0.26)
 	stage_tween.chain().tween_callback(func():
 		pages.stage.visible = page == "stage"
 		dock.modulate.a = 1)
@@ -1222,19 +1412,26 @@ func fill_dock() -> void:
 		if stage_id == "": leave_stage()
 		else: cmd("home"))
 	x += 190
-	var right := size.x - 220
+	var two := not split.is_empty()
+	var right := size.x - (640 if two else 440)
 	for w in windows:
-		var on: bool = w.id == stage_id
-		var wide := minf(300, 92 + Item.BOLD.get_string_size(w.app.get("name", w.title), 0, -1, 24).x) if on else 68.0
+		var on: bool = w.id == stage_id or (two and w.id in split.ids)
+		var wide := minf(300, (130 if two else 92) + Item.BOLD.get_string_size(w.app.get("name", w.title), 0, -1, 24).x) if on else 68.0
 		if x + wide > right:
 			break
 		var i: Item = add.call(x, w.app.get("name", w.title) if on else "", "", wide, func(): if w.id != stage_id: cmd("activate:" + w.id))
-		i.selected = on
+		i.selected = w.id == stage_id
+		i.running = on
+		i.closable = on and two
+		i.closed.connect(func(): cmd("close:" + w.id))
 		i.sub = w.app.get("name", w.title)
 		if not w.app.is_empty():
 			set_icon(i, w.app)
 		x += wide + 10
-	if stage_id != "":
+	if two:
+		add.call(size.x - 340, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
+	elif stage_id != "":
+		add.call(size.x - 420, "2つ並べる", "split", 210.0, func(): cmd("split"))
 		add.call(size.x - 200, "", "close", 68.0, func(): cmd("close:" + stage_id))
 	dock.queue_redraw()
 

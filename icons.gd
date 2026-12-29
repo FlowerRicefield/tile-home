@@ -3,6 +3,8 @@ class_name Icons
 const P := {
 	"apps": '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>',
 	"tasks": '<rect x="3.5" y="8" width="13" height="11.500" rx="1.800"/><path d="M7.500 8V6.300A1.800 1.800 0 0 1 9.300 4.500h9.400a1.800 1.800 0 0 1 1.800 1.800v7.900a1.800 1.800 0 0 1-1.800 1.800h-2.200"/>',
+	"split": '<rect x="3.5" y="5" width="7.500" height="14" rx="1.500"/><rect x="13" y="5" width="7.500" height="14" rx="1.500"/>',
+	"single": '<rect x="3.500" y="5" width="17" height="14" rx="1.800"/>',
 	"close": '<path d="M6 6l12 12M18 6L6 18"/>',
 	"web": '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/>',
 	"files": '<path d="M3.5 7v11a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V9A1.5 1.5 0 0 0 19 7.500h-7L10 5H5A1.500 1.500 0 0 0 3.500 6.500z"/>',

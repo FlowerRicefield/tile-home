@@ -5,6 +5,7 @@ To support another compositor, reimplement these functions.
 import os
 import re
 import subprocess
+import time
 
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "tile-home")
 HOME_TITLE = "Tile Home"
@@ -27,7 +28,8 @@ def _script(js):
         f.write(js)
     n = _q("/Scripting", "org.kde.kwin.Scripting.loadScript", p, name)
     if n.isdigit():
-        _q("/Scripting/Script" + n, "org.kde.kwin.Script.run")
+        _q("/Scripting", "org.kde.kwin.Scripting.start")
+        time.sleep(0.1)   # start() returns before the script has run
     _q("/Scripting", "org.kde.kwin.Scripting.unloadScript", name)
     os.remove(p)
     return {"ok": n.isdigit()}

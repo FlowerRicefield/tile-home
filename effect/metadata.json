@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Category": "Appearance",
+        "Description": "Grow and shrink apps between places inside Tile Home",
+        "EnabledByDefault": false,
+        "Id": "tile_home_motion",
+        "License": "MIT",
+        "Name": "Tile Home Motion"
+    },
+    "X-KDE-Ordering": 61,
+    "X-Plasma-API": "javascript"
+}

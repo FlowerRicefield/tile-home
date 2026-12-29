@@ -14,6 +14,7 @@ import dbus.mainloop.glib
 import dbus.service
 
 NAME = "org.tilehome.Shell"
+HERE = os.path.dirname(os.path.abspath(__file__))
 glib = ctypes.CDLL("libglib-2.0.so.0")
 glib.g_main_loop_new.restype = ctypes.c_void_p
 glib.g_main_loop_run.argtypes = [ctypes.c_void_p]
@@ -49,6 +50,9 @@ class Shell(dbus.service.Object):
     def Event(self, s):
         if s == '{"ev":"bye"}':
             finish()
+        if s.startswith('{"ev":"keys"'):
+            idle(lambda: set_keys("true" in s))
+            return
         say(str(s))
 
     @dbus.service.method(NAME, out_signature="s", async_callbacks=("ok", "err"))
@@ -65,22 +69,57 @@ def scripting():
     return dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"), "org.kde.kwin.Scripting")
 
 
-def finish():
+def load(name, file):
+    sc = scripting()
+    sc.unloadScript(name)
+    sc.loadScript(os.path.join(HERE, file), name, signature="ss")
+    # Not /Scripting/Script<n>.run: KWin reuses those numbers after an unload, so
+    # they can point at someone else's script. start() runs whatever is not running yet.
+    sc.start(reply_handler=lambda: None, error_handler=lambda e: say('{"ev":"error"}'))
+
+
+def set_keys(on):
     try:
-        scripting().unloadScript("tile-home-shell", timeout=2)
+        if on:
+            load("tile-home-keys", "keys.js")
+        else:
+            scripting().unloadScript("tile-home-keys")
     except dbus.DBusException:
         pass
+
+
+def motion(method):
+    try:
+        dbus.Interface(bus.get_object("org.kde.KWin", "/Effects"), "org.kde.kwin.Effects").get_dbus_method(method)(
+            "tile_home_motion", timeout=2)
+    except dbus.DBusException:
+        pass
+
+
+def finish():
+    motion("unloadEffect")
+    for name in ("tile-home-keys", "tile-home-shell"):
+        try:
+            scripting().unloadScript(name, timeout=2)
+        except dbus.DBusException:
+            pass
     os._exit(0)
+
+
+def idle(fn):
+    """Run fn on the D-Bus thread once it is free."""
+    def cb(_):
+        fn()
+        return 0
+    f = CB(cb)
+    keep.append(f)
+    del keep[:-200]
+    glib.g_idle_add(f, None)
 
 
 def read_stdin():
     def later(cmd):
-        def cb(_):
-            shell.push(cmd)
-            return 0
-        f = CB(cb)
-        keep.append(f)
-        glib.g_idle_add(f, None)
+        idle(lambda: shell.push(cmd))
     for line in sys.stdin:
         if line.strip():
             later(line.strip())
@@ -93,10 +132,6 @@ dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 dbus.mainloop.glib.threads_init()
 bus = dbus.SessionBus()
 shell = Shell(bus)
-sc = scripting()
-sc.unloadScript("tile-home-shell")
-n = int(sc.loadScript(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shell.js"), "tile-home-shell", signature="ss"))
-
 
 @CB
 def beat(_):
@@ -106,7 +141,8 @@ def beat(_):
 
 
 glib.g_timeout_add(10000, beat, None)
-dbus.Interface(bus.get_object("org.kde.KWin", f"/Scripting/Script{n}"), "org.kde.kwin.Script").run(
-    reply_handler=lambda: None, error_handler=lambda e: say('{"ev":"error"}'))
+scripting().unloadScript("tile-home-keys")
+motion("loadEffect")
+load("tile-home-shell", "shell.js")
 threading.Thread(target=read_stdin, daemon=True).start()
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))

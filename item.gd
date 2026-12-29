@@ -24,6 +24,8 @@ var danger := false
 var running := false
 var badge := 0
 var hover := false
+var on_press := false        # act on press; used where focus jumps back to an app
+var closable := false
 signal closed
 var data := {}
 var pulse := 0.0
@@ -45,7 +47,7 @@ func _ready() -> void:
 		pulse = 0.0
 		main.on_focus(self)
 		queue_redraw())
-	if kind == "dock":
+	if kind == "dock" or on_press:
 		mouse_entered.connect(func(): hover = true; queue_redraw())
 		mouse_exited.connect(func(): hover = false; queue_redraw())
 	focus_exited.connect(func():
@@ -88,10 +90,13 @@ func _gui_input(e: InputEvent) -> void:
 				dragging = e.pressed
 				if e.pressed:
 					_drag(e.position.x)
-			elif kind == "dock":
-				# Act on press: focus moves back to the app before the release arrives.
+			elif kind == "dock" or on_press:
+				# Focus moves back to the app before the release arrives.
 				if e.pressed:
-					_press()
+					if closable and e.position.x > size.x - 48:
+						closed.emit()
+					else:
+						_press()
 			elif kind == "task" and close_rect().has_point(e.position):
 				if not e.pressed:
 					closed.emit()
@@ -205,7 +210,7 @@ func _draw() -> void:
 			text(REG, title, Rect2(12, 150, size.x - 24, 36), 21, C.text, HORIZONTAL_ALIGNMENT_CENTER)
 			if selected:
 				draw_circle(Vector2(size.x - 26, 26), 9, C.accent, true, -1, true)
-			if foc:
+			if foc or hover:
 				ring(full, 24)
 		"card":                    # stands in for an app while it opens or closes
 			var rad := lerpf(28, 16, clampf((size.x - 360) / 1200, 0, 1))
@@ -224,10 +229,11 @@ func _draw() -> void:
 				box(tag, C.bg, 32)
 				text(BOLD, sub, tag, 26, C.text, HORIZONTAL_ALIGNMENT_CENTER)
 		"dock":
-			if selected:
+			if selected or running:
 				box(full, C.card, 18)
+			if selected:
 				box(Rect2(size.x / 2 - 22, size.y - 5, 44, 5), C.accent, 2.5)
-			elif hover:
+			elif hover and not running:
 				box(full, C.line, 18)
 			var ir := Rect2(12, 10, 44, 44)
 			if tex:
@@ -238,7 +244,11 @@ func _draw() -> void:
 				box(ir, C.line, 10)
 				text(BOLD, sub.left(1), ir, 24, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
 			if title != "":
-				text(BOLD, title, Rect2(68, 0, size.x - 80, size.y), 24, C.text)
+				text(BOLD, title, Rect2(68, 0, size.x - (118 if closable else 80), size.y), 24, C.text)
+			if closable:
+				var x := Vector2(size.x - 26, size.y / 2)
+				draw_line(x + Vector2(-7, -7), x + Vector2(7, 7), C.sub, 3, true)
+				draw_line(x + Vector2(7, -7), x + Vector2(-7, 7), C.sub, 3, true)
 		"task":
 			box(full, C.card, 28)
 			var ir := Rect2(32, (size.y - 112) / 2, 112, 112)
