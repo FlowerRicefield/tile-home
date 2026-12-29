@@ -10,7 +10,7 @@ G="${GODOT:-$HOME/.local/bin/godot}"
 test -s build/tile-home.pck
 install -m644 build/tile-home.pck "$D/tile-home.pck.new" && mv "$D/tile-home.pck.new" "$D/tile-home.pck"
 ln -sfn "$(readlink -f "$G")" "$D/tile-home.bin"
-install -m644 backend/th.py backend/wm.py icon.svg "$D/"
+install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js icon.svg "$D/"
 install -m755 bin/tile-home "$HOME/.local/bin/tile-home"
 cat > "$A/tile-home.desktop" <<EOF
 [Desktop Entry]
@@ -24,4 +24,9 @@ StartupNotify=false
 X-KDE-Shortcuts=Meta+H
 EOF
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
+# Alt+Tab look (KWin keeps handling the keys)
+B="$HOME/.local/share/kwin/tabbox/tile_home"
+rm -rf "$B" && mkdir -p "$B" && cp -r tabbox/. "$B/"
+kwriteconfig6 --file kwinrc --group TabBox --key LayoutName tile_home
+qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure || true
 echo installed

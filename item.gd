@@ -23,6 +23,7 @@ var selected := false
 var danger := false
 var running := false
 var badge := 0
+var hover := false
 signal closed
 var data := {}
 var pulse := 0.0
@@ -44,6 +45,9 @@ func _ready() -> void:
 		pulse = 0.0
 		main.on_focus(self)
 		queue_redraw())
+	if kind == "dock":
+		mouse_entered.connect(func(): hover = true; queue_redraw())
+		mouse_exited.connect(func(): hover = false; queue_redraw())
 	focus_exited.connect(func():
 		z_index = 0
 		queue_redraw())
@@ -64,7 +68,8 @@ func set_cover(t: Texture2D) -> void:
 	r.show_behind_parent = true
 	var m := ShaderMaterial.new()
 	m.shader = ROUND
-	m.set_shader_parameter("rect_size", custom_minimum_size)
+	m.set_shader_parameter("rect_size", size.max(custom_minimum_size))
+	resized.connect(func(): m.set_shader_parameter("rect_size", size))
 	m.set_shader_parameter("tex_size", t.get_size())
 	m.set_shader_parameter("radius", 28.0)
 	r.material = m
@@ -73,7 +78,7 @@ func set_cover(t: Texture2D) -> void:
 
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
-		if not has_focus() and e.relative != Vector2.ZERO:
+		if focus_mode != FOCUS_NONE and not has_focus() and e.relative != Vector2.ZERO:
 			grab_focus()
 		if dragging:
 			_drag(e.position.x)
@@ -83,6 +88,10 @@ func _gui_input(e: InputEvent) -> void:
 				dragging = e.pressed
 				if e.pressed:
 					_drag(e.position.x)
+			elif kind == "dock":
+				# Act on press: focus moves back to the app before the release arrives.
+				if e.pressed:
+					_press()
 			elif kind == "task" and close_rect().has_point(e.position):
 				if not e.pressed:
 					closed.emit()
@@ -198,6 +207,38 @@ func _draw() -> void:
 				draw_circle(Vector2(size.x - 26, 26), 9, C.accent, true, -1, true)
 			if foc:
 				ring(full, 24)
+		"card":                    # stands in for an app while it opens or closes
+			var rad := lerpf(28, 16, clampf((size.x - 360) / 1200, 0, 1))
+			if not cover:
+				box(full, C.card.lerp(tint, 0.22) if tex else C.card, rad)
+				var s := clampf(size.y * 0.52, 80, 200)
+				var ir := Rect2((size - Vector2(s, s)) / 2, Vector2(s, s))
+				if tex:
+					fit(tex, ir)
+				else:
+					text(BOLD, title.left(1), full, 140, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
+			elif logo:
+				fit(logo, Rect2(size * 0.3, size * 0.4))
+			if sub != "" and size.x > 900:
+				var tag := Rect2(size.x / 2 - 220, size.y - 120, 440, 64)
+				box(tag, C.bg, 32)
+				text(BOLD, sub, tag, 26, C.text, HORIZONTAL_ALIGNMENT_CENTER)
+		"dock":
+			if selected:
+				box(full, C.card, 18)
+				box(Rect2(size.x / 2 - 22, size.y - 5, 44, 5), C.accent, 2.5)
+			elif hover:
+				box(full, C.line, 18)
+			var ir := Rect2(12, 10, 44, 44)
+			if tex:
+				fit(tex, ir)
+			elif icon != "":
+				fit(Icons.tex(icon), ir.grow(-3), C.text)
+			else:
+				box(ir, C.line, 10)
+				text(BOLD, sub.left(1), ir, 24, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
+			if title != "":
+				text(BOLD, title, Rect2(68, 0, size.x - 80, size.y), 24, C.text)
 		"task":
 			box(full, C.card, 28)
 			var ir := Rect2(32, (size.y - 112) / 2, 112, 112)

@@ -1,0 +1,10 @@
+{
+    "KPackageStructure": "KWin/WindowSwitcher",
+    "KPlugin": {
+        "Description": "Large tiles matching Tile Home",
+        "Id": "tile_home",
+        "License": "MIT",
+        "Name": "Tile Home"
+    },
+    "X-Plasma-API": "declarativeappletscript"
+}

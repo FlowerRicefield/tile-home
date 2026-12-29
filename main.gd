@@ -40,7 +40,20 @@ var rows: VBoxContainer
 var rows_scroll: ScrollContainer
 var icon_queue := []
 var tex_cache := {}
-var launching := false
+# The "stage" is where an app window sits inside Tile Home.
+# GAP and BAR must match backend/shell.js.
+const GAP := 12.0
+const BAR := 84.0
+var card: Item
+var dock: Control
+var dock_items: Array[Item] = []
+var stage_app := {}
+var stage_id := ""           # window on stage; "" while an app is still opening
+var stage_title := ""
+var stage_tween: Tween
+var stage_n := 0
+var pipe: FileAccess
+var pipe_thread: Thread
 var pad_dir := Vector2i.ZERO
 var pad_t := 0.0
 var players := {}
@@ -52,8 +65,6 @@ var windows := []             # open windows, each with its matching app
 var tasks: GridContainer
 var tasks_scroll: ScrollContainer
 var tasks_empty: Label
-var raise_stamp := ""
-var raise_t := 0.0
 var active_at := 0
 var gen := 0                  # bumps when the rows are rebuilt; stale replies are dropped
 var threads: Array[Thread] = []
@@ -88,7 +99,7 @@ func _ready() -> void:
 		add_child(c)
 	top.draw.connect(draw_top)
 	hints.draw.connect(draw_hints)
-	for p in ["home", "apps", "tasks", "settings"]:
+	for p in ["home", "apps", "tasks", "settings", "stage"]:
 		var c := Control.new()
 		c.set_anchors_preset(PRESET_FULL_RECT)
 		c.mouse_filter = MOUSE_FILTER_IGNORE
@@ -106,25 +117,31 @@ func _ready() -> void:
 		build_home()
 		build_apps()
 		build_tasks()
+		build_stage()
+		start_shell()
 		build_settings()
 		tiles[0].grab_focus()
 		top.queue_redraw()
 		var shot := OS.get_environment("TILE_HOME_SHOT")
 		if shot != "":
 			selftest(shot)
-		if OS.get_environment("TILE_HOME_TASKS") != "":
-			tasktest(OS.get_environment("TILE_HOME_TASKS"))
 		var run := OS.get_environment("TILE_HOME_RUN")
 		if by_id.has(run):
 			launch(by_id[run]))
 	poll()
 	var t := Timer.new()
 	t.wait_time = 5
-	t.timeout.connect(poll)
+	t.timeout.connect(func():
+		poll()
+		if page == "stage" and dock:
+			dock.queue_redraw())
 	add_child(t)
 	t.start()
 
 func _exit_tree() -> void:
+	if pipe_thread:
+		cmd("quit")
+		pipe_thread.wait_to_finish()
 	# Static textures must go before the rendering server does.
 	for t in threads:
 		t.wait_to_finish()
@@ -182,15 +199,12 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		active = true
 		active_at = Time.get_ticks_msec()
-		launching = false
 		OS.low_processor_usage_mode_sleep_usec = 6900
-		if overlay and overlay.name == "Launch":
-			close_overlay()
 		if top:
 			poll()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		active = false
-		OS.low_processor_usage_mode_sleep_usec = 100000
+		OS.low_processor_usage_mode_sleep_usec = 30000 if page == "stage" else 100000
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		get_tree().quit()
 
@@ -246,6 +260,8 @@ func _input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func hint_at(p: Vector2) -> Callable:
+	if not hints.visible:
+		return Callable()
 	for h in hint_hits:
 		if h[0].has_point(p):
 			return h[1]
@@ -258,10 +274,6 @@ func _process(dt: float) -> void:
 		var q: Array = icon_queue.pop_front()
 		if is_instance_valid(q[0]):
 			set_icon(q[0], q[1])
-	raise_t -= dt
-	if raise_t <= 0:
-		raise_t = 0.1
-		check_raise()
 	if not active:
 		pad_dir = Vector2i.ZERO
 		return
@@ -290,29 +302,14 @@ func _process(dt: float) -> void:
 			pad_t = 0.11
 			move(d)
 
-func check_raise() -> void:
-	# Meta+H from another app shows home; pressed again it opens the window list.
-	var f := FileAccess.open(OS.get_environment("HOME") + "/.cache/tile-home/raise", FileAccess.READ)
-	var s := f.get_as_text() if f else ""
-	if s == raise_stamp:
-		return
-	var first := raise_stamp == ""
-	raise_stamp = s
-	if first or tiles.is_empty():
-		return
-	if active and Time.get_ticks_msec() - active_at > 700:
-		go("home" if page == "tasks" else "tasks")
-	elif page != "home":
-		go("home")
-
 func move(d: Vector2i) -> void:
 	if d.x: act("ui_left" if d.x < 0 else "ui_right")
 	elif d.y: act("ui_up" if d.y < 0 else "ui_down")
 
 func back() -> void:
-	if launching:
-		return
-	if overlay:
+	if page == "stage":
+		leave_stage()
+	elif overlay:
 		sound("back")
 		var cancel: Callable = overlay.get_meta("cancel", Callable())
 		close_overlay()
@@ -388,6 +385,8 @@ func scroll_row(it: Item) -> void:
 func go(p: String) -> void:
 	if overlay:
 		close_overlay()
+	if stage_tween:
+		stage_tween.kill()
 	page = p
 	for k in pages:
 		pages[k].visible = k == p
@@ -395,9 +394,14 @@ func go(p: String) -> void:
 	hints.queue_redraw()
 	var c: Control = pages[p]
 	c.modulate.a = 0
-	create_tween().tween_property(c, "modulate:a", 1.0, 0.12)
+	if p != "stage": create_tween().tween_property(c, "modulate:a", 1.0, 0.12)
 	quiet = true
-	if p == "settings":
+	top.visible = p != "stage"
+	hints.visible = p != "stage"
+	if p == "stage":
+		get_viewport().gui_release_focus()
+		c.modulate.a = 1
+	elif p == "settings":
 		show_cat(cat)
 		cats[cat].grab_focus()
 	elif p == "tasks":
@@ -438,7 +442,7 @@ func build_home() -> void:
 	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
 	more.pressed.connect(go.bind("apps"))
 	add_tile(more)
-	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", open.bind("~")], ["写真", "photo", open.bind(OS.get_system_dir(OS.SYSTEM_DIR_PICTURES))], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): api(["desktop"])], ["電源", "power", power_menu]]:
+	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", open.bind("~")], ["写真", "photo", open.bind(OS.get_system_dir(OS.SYSTEM_DIR_PICTURES))], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
 		var i := Item.new(self, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])
@@ -464,6 +468,9 @@ func add_tile(t: Item) -> void:
 
 func layout() -> void:
 	queue_redraw()
+	if page == "stage" and card:
+		card_rect(stage_rect())
+		fill_dock()
 	if row:
 		row.position.y = size.y * 0.29
 		var w := 200.0
@@ -585,6 +592,8 @@ func set_windows(list: Array) -> void:
 	mark_running()
 	if page == "tasks" and not overlay:
 		fill_tasks()
+	elif page == "stage":
+		fill_dock()
 
 func mark_running() -> void:
 	for t in tiles:
@@ -627,15 +636,20 @@ func fill_tasks() -> void:
 	hints.queue_redraw()
 
 func switch_to(id: String) -> void:
-	api(["activate", id])
+	for w in windows:
+		if w.id == id:
+			open_stage(w.app, w.title)
+			stage_id = id
+			await get_tree().create_timer(0.24).timeout
+			if page == "stage" and stage_id == id:
+				cmd("activate:" + id)
+			return
 
 func close_windows(ids: Array) -> void:
 	sound("back")
-	api(["close"] + ids, func(_d):
-		# Apps may take a moment, or ask about unsaved work and stay open.
-		for wait in [0.4, 1.2]:
-			await get_tree().create_timer(wait).timeout
-			refresh_windows())
+	# The shell reports each window that really closes ("list" event).
+	for id in ids:
+		cmd("close:" + id)
 
 func switch_tab(d: int) -> void:
 	if page != "apps" or overlay:
@@ -1013,32 +1027,216 @@ func later(key: String, args: Array) -> void:
 # ------------------------------------------------------------ actions
 
 func launch(a: Dictionary, again := false) -> void:
-	if launching:
+	if page == "stage":
 		return
 	var open_ids := windows_of(a.id)
 	if open_ids.size() and not again:
 		# Already open: go back to it instead of starting a second copy.
 		switch_to(open_ids[0])
 		return
-	launching = true
-	show_overlay("Launch")
-	var l := Label.new()
-	l.text = "%s を開いています…" % a.name
-	l.add_theme_font_override("font", Item.BOLD)
-	l.add_theme_font_size_override("font_size", 40)
-	l.add_theme_color_override("font_color", Color.WHITE)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.set_anchors_preset(PRESET_FULL_RECT)
-	overlay.add_child(l)
+	open_stage(a, a.name)
+	var n := stage_n
 	if a.kind == "steam":
 		api(["launch-steam", a.appid])
 	else:
 		api(["launch", a.path])
-	await get_tree().create_timer(6.0 if a.kind == "steam" else 4.0).timeout
-	launching = false
-	if overlay and overlay.name == "Launch":
-		close_overlay()
+	await get_tree().create_timer(1.2).timeout
+	if n == stage_n and stage_id == "" and page == "stage":
+		card.sub = "開いています…"
+		card.queue_redraw()
+	await get_tree().create_timer(60.0 if a.kind == "steam" else 15.0).timeout
+	if n == stage_n and stage_id == "" and page == "stage":
+		leave_stage()
+
+# ------------------------------------------------------------ stage: apps inside Tile Home
+
+func start_shell() -> void:
+	var d := OS.execute_with_pipe("/usr/bin/python3", [backend.get_base_dir() + "/shell.py"])
+	if d.is_empty():
+		return
+	pipe = d.stdio
+	pipe_thread = Thread.new()
+	pipe_thread.start(func():
+		while pipe.is_open():
+			var l := pipe.get_line()
+			if l == "":
+				if pipe.eof_reached() or pipe.get_error() != OK:
+					break
+				continue
+			var e = JSON.parse_string(l)
+			if e is Dictionary:
+				on_shell.call_deferred(e))
+
+func cmd(c: String) -> void:
+	if pipe:
+		pipe.store_line(c)
+
+func on_shell(e: Dictionary) -> void:
+	if OS.get_environment("TILE_HOME_LOG") != "":
+		print(JSON.stringify(e), " page=", page)
+	match e.ev:
+		"stage":
+			var a := app_for(e.cls)
+			if page != "stage":
+				if overlay:
+					close_overlay()
+				set_card(a, e.title)
+				go("stage")
+				card_rect(stage_rect())
+			elif stage_app != a or stage_app.is_empty():
+				set_card(a, e.title)
+				card_rect(stage_rect())
+			stage_id = e.id
+			stage_title = e.title
+			card.sub = ""
+			card.queue_redraw()
+			if not active:
+				OS.low_processor_usage_mode_sleep_usec = 100000 if e.full else 30000
+			fill_dock()
+			refresh_windows()
+		"home":
+			if page == "stage":
+				leave_stage()
+		"again":
+			if page == "stage":
+				leave_stage()
+			else:
+				go("home" if page == "tasks" else "tasks")
+		"list":
+			refresh_windows()
+		"desktop":
+			go("home")
+
+func stage_rect() -> Rect2:
+	return Rect2(GAP, GAP, size.x - 2 * GAP, size.y - GAP - BAR)
+
+func build_stage() -> void:
+	dock = Control.new()
+	dock.set_anchors_preset(PRESET_FULL_RECT)
+	dock.mouse_filter = MOUSE_FILTER_IGNORE
+	dock.draw.connect(func():
+		var n := Time.get_datetime_dict_from_system()
+		var clock := "%d:%02d" % [n.hour, n.minute]
+		var w := Item.BOLD.get_string_size(clock, 0, -1, 30).x
+		say(dock, Item.BOLD, clock, Vector2(size.x - 32 - w, size.y - 31), 30, col.text))
+	pages.stage.add_child(dock)
+
+func set_card(a: Dictionary, title: String) -> void:
+	if card:
+		card.queue_free()
+	stage_app = a
+	card = Item.new(self, "card", a.get("name", title))
+	card.focus_mode = FOCUS_NONE
+	card.mouse_filter = MOUSE_FILTER_IGNORE
+	pages.stage.add_child(card)
+	pages.stage.move_child(card, 0)
+	if not a.is_empty():
+		set_icon(card, a)
+
+func card_rect(r: Rect2) -> void:
+	card.position = r.position
+	card.size = r.size
+
+func open_stage(a: Dictionary, title: String) -> void:
+	# The pressed tile grows into the place where the app will appear.
+	var f := get_viewport().gui_get_focus_owner()
+	var from := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
+	if f is Item and f.kind in ["tile", "cell", "task"]:
+		from = f.get_global_rect()
+	var old: Control = pages[page]
+	stage_n += 1
+	stage_id = ""
+	stage_title = title
+	set_card(a, title)
+	go("stage")
+	fill_dock()
+	old.visible = true
+	old.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+	card_rect(from)
+	dock.modulate.a = 0
+	var to := stage_rect()
+	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	stage_tween.tween_method(func(k: float): card_rect(Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, 0.24)
+	stage_tween.tween_property(old, "modulate:a", 0.0, 0.18)
+	stage_tween.tween_property(dock, "modulate:a", 1.0, 0.24)
+	stage_tween.chain().tween_callback(func():
+		old.visible = page != "stage" and pages[page] == old
+		old.modulate.a = 1)
+	# go() may kill the tween, so the page is made usable again independently.
+	get_tree().create_timer(0.3).timeout.connect(func():
+		old.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+		if page == "stage":
+			old.visible = false
+		old.modulate.a = 1)
+
+func leave_stage() -> void:
+	# The app shrinks back into its tile.
+	stage_n += 1
+	var a := stage_app
+	var target: Item
+	for t in tiles:
+		if t.data.get("id", "") == a.get("id", "-"):
+			target = t
+	pages.home.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+	go("home")
+	stage_id = ""
+	if target:
+		quiet = true
+		target.grab_focus()
+	pages.stage.visible = true
+	card.sub = ""
+	var from := stage_rect()
+	card_rect(from)
+	# Wait for the tile row to finish scrolling before aiming at the tile.
+	var to := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
+	if target:
+		var x := row.position.x + target.position.x
+		x = clampf(x, MARGIN, size.x - MARGIN - TILE)
+		to = Rect2(x, row.position.y, TILE, TILE)
+	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	stage_tween.tween_method(func(k: float): card_rect(Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, 0.26)
+	stage_tween.tween_property(dock, "modulate:a", 0.0, 0.15)
+	if not target:
+		stage_tween.tween_property(card, "modulate:a", 0.0, 0.26)
+	stage_tween.chain().tween_callback(func():
+		pages.stage.visible = page == "stage"
+		dock.modulate.a = 1)
+
+func fill_dock() -> void:
+	for i in dock_items:
+		i.queue_free()
+	dock_items.clear()
+	dock.modulate.a = 1
+	var y := size.y - BAR + 10
+	var x := 20.0
+	var add := func(at: float, title: String, ic: String, w: float, press: Callable) -> Item:
+		var i := Item.new(self, "dock", title, ic)
+		i.focus_mode = FOCUS_NONE
+		i.position = Vector2(at, y)
+		i.size = Vector2(w, 64)
+		i.pressed.connect(press)
+		pages.stage.add_child(i)
+		dock_items.append(i)
+		return i
+	add.call(x, "ホーム", "home", 160.0, func():
+		if stage_id == "": leave_stage()
+		else: cmd("home"))
+	x += 190
+	var right := size.x - 220
+	for w in windows:
+		var on: bool = w.id == stage_id
+		var wide := minf(300, 92 + Item.BOLD.get_string_size(w.app.get("name", w.title), 0, -1, 24).x) if on else 68.0
+		if x + wide > right:
+			break
+		var i: Item = add.call(x, w.app.get("name", w.title) if on else "", "", wide, func(): if w.id != stage_id: cmd("activate:" + w.id))
+		i.selected = on
+		i.sub = w.app.get("name", w.title)
+		if not w.app.is_empty():
+			set_icon(i, w.app)
+		x += wide + 10
+	if stage_id != "":
+		add.call(size.x - 200, "", "close", 68.0, func(): cmd("close:" + stage_id))
+	dock.queue_redraw()
 
 func open(target: String) -> void:
 	api(["open", target])
@@ -1180,8 +1378,8 @@ func load_tex(path: String) -> Texture2D:
 func set_icon(it: Item, a: Dictionary) -> void:
 	if a.kind == "steam":
 		var im: Dictionary = a.images
-		if it.kind == "tile":
-			for k in ["library_600x900", "library_hero", "library_header", "header", "other"]:
+		if it.kind in ["tile", "card"]:
+			for k in (["library_hero"] if it.kind == "card" else []) + ["library_600x900", "library_hero", "library_header", "header", "other"]:
 				var t := load_tex(im.get(k, ""))
 				if t:
 					it.set_cover(t)
@@ -1192,7 +1390,7 @@ func set_icon(it: Item, a: Dictionary) -> void:
 			it.tex = load_tex(im.get("logo", im.get("header", im.get("other", ""))))
 	else:
 		it.tex = load_tex(a.icon)
-		if it.tex and it.kind == "tile":
+		if it.tex and it.kind in ["tile", "card"]:
 			var s: Image = it.tex.get_image()
 			s.clear_mipmaps()
 			s.convert(Image.FORMAT_RGBA8)
@@ -1400,49 +1598,4 @@ func selftest(dir: String) -> void:
 	col = DARK
 	redraw_all(self)
 	await shot(dir, "dark")
-	get_tree().quit()
-
-func tasktest(dir: String) -> void:
-	# Run only inside a throwaway KWin: opens and closes real windows.
-	var wait := func(s): await get_tree().create_timer(s).timeout
-	var calc: Dictionary = by_id["org.gnome.Calculator.desktop"]
-	launch(calc)
-	await wait.call(4.5)
-	print("launched: active=", active)
-	api(["launch", by_id["org.kde.kcalc.desktop"].path])
-	await wait.call(4)
-	api(["raise"])
-	await wait.call(1.5)
-	print("raise: active=", active, " page=", page, " windows=", windows.map(func(w): return w.app.get("id", "?" + w.raw.cls)))
-	await shot(dir, "running")
-	api(["raise"])
-	await wait.call(1.5)
-	print("raise again: page=", page, " focus=", foc())
-	act("ui_right"); print("right ", foc())
-	await shot(dir, "tasks")
-	act("ui_accept")
-	await wait.call(1.5)
-	print("switched: active=", active)
-	api(["raise"])
-	await wait.call(1.5)
-	print("raise: active=", active, " page=", page)
-	launch(calc)
-	await wait.call(1.5)
-	refresh_windows()
-	await wait.call(0.5)
-	print("tile again: active=", active, " windows=", windows.size())
-	api(["raise"])
-	await wait.call(1.5)
-	go("tasks")
-	await wait.call(0.5)
-	for left in [1, 0]:
-		options()
-		act("ui_down")
-		print("menu ", foc())
-		act("ui_accept")
-		await wait.call(2.5)
-		print("closed: windows=", windows.size(), " focus=", foc(), " empty=", tasks_empty.visible)
-	await shot(dir, "tasks_empty")
-	back()
-	print("back page=", page, " ", foc())
 	get_tree().quit()

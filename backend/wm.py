@@ -5,7 +5,6 @@ To support another compositor, reimplement these functions.
 import os
 import re
 import subprocess
-import time
 
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "tile-home")
 HOME_TITLE = "Tile Home"
@@ -56,14 +55,28 @@ def list_windows():
         for wid in ids:
             i = kwin.getWindowInfo(wid)
             title = str(i.get("caption", ""))
-            if not i or i.get("skipTaskbar") or title.startswith(HOME_TITLE):
+            cls = str(i.get("desktopFile") or i.get("resourceClass") or "")
+            if not i or not cls or i.get("skipTaskbar") or title.startswith(HOME_TITLE):
                 continue
             res.append({"id": wid, "title": title,
-                        "cls": str(i.get("desktopFile") or i.get("resourceClass") or ""),
+                        "cls": cls,
                         "minimized": bool(i.get("minimized"))})
         return res
     except Exception:
         return []
+
+
+def send(cmd):
+    """Hand a command to the running shell (shell.py). False if it is not running."""
+    try:
+        import dbus
+        bus = dbus.SessionBus()
+        if not bus.name_has_owner("org.tilehome.Shell"):
+            return False
+        dbus.Interface(bus.get_object("org.tilehome.Shell", "/Shell"), "org.tilehome.Shell").Send(cmd)
+        return True
+    except Exception:
+        return False
 
 
 def activate(wid):
@@ -75,13 +88,13 @@ def close(wid):
 
 
 def raise_home():
-    # The UI watches this file, so a second press can open the window list.
-    os.makedirs(CACHE, exist_ok=True)
-    with open(os.path.join(CACHE, "raise"), "w") as f:
-        f.write(str(time.time_ns()))
+    if send("toggle"):
+        return {"ok": True}
     return _script(f'const w = workspace.windowList().find(w => w.caption.startsWith("{HOME_TITLE}") && w.fullScreen);'
                    "if (w) { w.minimized = false; workspace.activeWindow = w; }")
 
 
 def show_desktop():
+    if send("desktop"):
+        return {"ok": True}
     return _script("for (const w of workspace.windowList()) if (w.minimizable) w.minimized = true;")
