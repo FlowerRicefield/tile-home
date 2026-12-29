@@ -1,0 +1,1037 @@
+extends Control
+# Tile Home: a console-style home screen for the Linux desktop.
+
+const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
+const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
+const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
+const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
+const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"]]
+const TILE := 360.0
+const MARGIN := 120.0
+
+var col: Dictionary = LIGHT
+var active := true
+var cfg := {dark = false, sounds = true, swap = false, pins = []}
+var cfg_path := ""
+var backend := ""
+var apps := []
+var by_id := {}
+var user := ""
+var stat := {}
+var page := "home"
+var pages := {}
+var overlay: Control
+var overlay_back: Control
+var row: Control
+var tiles: Array[Item] = []
+var navs: Array[Item] = []
+var last_tile: Item
+var last_nav: Item
+var last_focus := {}
+var top: Control
+var hints: Control
+var tab := 0
+var tab_items: Array[Item] = []
+var grid: GridContainer
+var grid_scroll: ScrollContainer
+var cats: Array[Item] = []
+var cat := 0
+var rows: VBoxContainer
+var rows_scroll: ScrollContainer
+var icon_queue := []
+var tex_cache := {}
+var launching := false
+var pad_dir := Vector2i.ZERO
+var pad_t := 0.0
+var players := {}
+var pending := {}
+var quiet := true
+var hint_hits := []
+var threads: Array[Thread] = []
+
+func _ready() -> void:
+	DisplayServer.window_set_title("Tile Home")
+	backend = OS.get_environment("TILE_HOME_BACKEND")
+	if backend == "":
+		backend = ProjectSettings.globalize_path("res://backend/th.py")
+	var base := OS.get_environment("HOME") + "/.config/tile-home"
+	DirAccess.make_dir_recursive_absolute(base)
+	cfg_path = base + "/config.json"
+	if FileAccess.file_exists(cfg_path):
+		var d = JSON.parse_string(FileAccess.get_file_as_string(cfg_path))
+		if d is Dictionary:
+			cfg.merge(d, true)
+	col = DARK if cfg.dark else LIGHT
+	# Directions from pads are generated in _process (with key repeat), so the
+	# built-in joypad bindings are removed to avoid double moves.
+	for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept", "ui_cancel", "ui_focus_next", "ui_focus_prev"]:
+		for e in InputMap.action_get_events(a):
+			if e is InputEventJoypadButton or e is InputEventJoypadMotion:
+				InputMap.action_erase_event(a, e)
+	make_sounds()
+	Input.joy_connection_changed.connect(func(_j, _c): hints.queue_redraw())
+	top = Control.new()
+	hints = Control.new()
+	for c in [top, hints]:
+		c.mouse_filter = MOUSE_FILTER_IGNORE
+		c.set_anchors_preset(PRESET_FULL_RECT)
+		c.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		add_child(c)
+	top.draw.connect(draw_top)
+	hints.draw.connect(draw_hints)
+	for p in ["home", "apps", "settings"]:
+		var c := Control.new()
+		c.set_anchors_preset(PRESET_FULL_RECT)
+		c.mouse_filter = MOUSE_FILTER_IGNORE
+		c.visible = p == "home"
+		pages[p] = c
+		add_child(c)
+	resized.connect(layout)
+	api(["apps"], func(d):
+		apps = d.get("steam", []) + d.get("apps", [])
+		user = d.get("user", "")
+		for a in apps:
+			by_id[a.id] = a
+		if cfg.pins.is_empty():
+			reset_pins()
+		build_home()
+		build_apps()
+		build_settings()
+		tiles[0].grab_focus()
+		top.queue_redraw()
+		var shot := OS.get_environment("TILE_HOME_SHOT")
+		if shot != "":
+			selftest(shot)
+		var run := OS.get_environment("TILE_HOME_RUN")
+		if by_id.has(run):
+			launch(by_id[run]))
+	poll()
+	var t := Timer.new()
+	t.wait_time = 5
+	t.timeout.connect(poll)
+	add_child(t)
+	t.start()
+
+func _exit_tree() -> void:
+	# Static textures must go before the rendering server does.
+	for t in threads:
+		t.wait_to_finish()
+	Icons.cache.clear()
+	tex_cache.clear()
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), col.bg)
+
+# ------------------------------------------------------------ backend
+
+func api(args: Array, cb := Callable()) -> void:
+	var a := PackedStringArray([backend])
+	for x in args:
+		a.append(str(x))
+	var t := Thread.new()
+	threads.append(t)
+	t.start(func():
+		var o := []
+		OS.execute("/usr/bin/python3", a, o)
+		var d = JSON.parse_string(o[0]) if o.size() else null
+		api_done.call_deferred(t, cb, d if d is Dictionary else {}))
+
+func api_done(t: Thread, cb: Callable, d: Dictionary) -> void:
+	t.wait_to_finish()
+	threads.erase(t)
+	if cb.is_valid():
+		cb.call(d)
+
+func poll() -> void:
+	if active:
+		api(["status"], func(d):
+			if not d.is_empty():
+				stat = d
+			top.queue_redraw())
+
+func save() -> void:
+	var f := FileAccess.open(cfg_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(cfg, "  "))
+
+func reset_pins() -> void:
+	cfg.pins = []
+	for a in apps:
+		if a.kind == "steam":
+			cfg.pins.append(a.id)
+	for i in DEFAULT_PINS:
+		if by_id.has(i):
+			cfg.pins.append(i)
+	save()
+
+# ------------------------------------------------------------ input
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		active = true
+		launching = false
+		OS.low_processor_usage_mode_sleep_usec = 6900
+		if overlay and overlay.name == "Launch":
+			close_overlay()
+		if top:
+			poll()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		active = false
+		OS.low_processor_usage_mode_sleep_usec = 100000
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		get_tree().quit()
+
+func act(a: String) -> void:
+	var e := InputEventAction.new()
+	e.action = a
+	e.pressed = true
+	get_viewport().push_input(e)
+	e = e.duplicate()
+	e.pressed = false
+	get_viewport().push_input(e)
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventJoypadButton:
+		get_viewport().set_input_as_handled()
+		if not Input.is_joy_known(e.device):
+			return
+		if e.pressed and e.button_index == JOY_BUTTON_GUIDE:
+			if active:
+				go("home")
+			else:
+				api(["raise"])
+			return
+		# Pads are reported even while a game has focus: ignore them then.
+		if not active or not e.pressed:
+			return
+		var ok := JOY_BUTTON_B if cfg.swap else JOY_BUTTON_A
+		var no := JOY_BUTTON_A if cfg.swap else JOY_BUTTON_B
+		match e.button_index:
+			ok: act("ui_accept")
+			no: back()
+			JOY_BUTTON_X, JOY_BUTTON_START: options()
+			JOY_BUTTON_LEFT_SHOULDER: switch_tab(-1)
+			JOY_BUTTON_RIGHT_SHOULDER: switch_tab(1)
+	elif e is InputEventKey and e.pressed and not e.echo:
+		match e.keycode:
+			KEY_ESCAPE, KEY_BACKSPACE: back()
+			KEY_MENU, KEY_X: options()
+			KEY_HOME: go("home")
+			KEY_PAGEUP, KEY_Q: switch_tab(-1)
+			KEY_PAGEDOWN, KEY_E: switch_tab(1)
+			_: return
+		get_viewport().set_input_as_handled()
+	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_XBUTTON1:
+		back()
+	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and not overlay and hint_at(e.position).is_valid():
+		get_viewport().set_input_as_handled()
+		hint_at(e.position).call()
+	elif e is InputEventMouseButton and e.pressed and page == "home" and not overlay:
+		if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and last_tile:
+			var i := tiles.find(last_tile) + (1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1)
+			tiles[clampi(i, 0, tiles.size() - 1)].grab_focus()
+			get_viewport().set_input_as_handled()
+
+func hint_at(p: Vector2) -> Callable:
+	for h in hint_hits:
+		if h[0].has_point(p):
+			return h[1]
+	return Callable()
+
+func _process(dt: float) -> void:
+	for _i in 4:
+		if icon_queue.is_empty():
+			break
+		var q: Array = icon_queue.pop_front()
+		if is_instance_valid(q[0]):
+			set_icon(q[0], q[1])
+	if not active:
+		pad_dir = Vector2i.ZERO
+		return
+	var d := Vector2i.ZERO
+	for j in Input.get_connected_joypads():
+		# Virtual mice (e.g. Sunshine's) can show up as unmapped joypads.
+		if not Input.is_joy_known(j):
+			continue
+		var x := Input.get_joy_axis(j, JOY_AXIS_LEFT_X)
+		var y := Input.get_joy_axis(j, JOY_AXIS_LEFT_Y)
+		if absf(x) > 0.55 and absf(x) >= absf(y):
+			d.x = int(signf(x))
+		elif absf(y) > 0.55:
+			d.y = int(signf(y))
+		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_LEFT): d = Vector2i.LEFT
+		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_RIGHT): d = Vector2i.RIGHT
+		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_UP): d = Vector2i.UP
+		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_DOWN): d = Vector2i.DOWN
+	if d != pad_dir:
+		pad_dir = d
+		pad_t = 0.4
+		move(d)
+	elif d != Vector2i.ZERO:
+		pad_t -= dt
+		if pad_t <= 0:
+			pad_t = 0.11
+			move(d)
+
+func move(d: Vector2i) -> void:
+	if d.x: act("ui_left" if d.x < 0 else "ui_right")
+	elif d.y: act("ui_up" if d.y < 0 else "ui_down")
+
+func back() -> void:
+	if launching:
+		return
+	if overlay:
+		sound("back")
+		close_overlay()
+	elif page == "settings" and not get_viewport().gui_get_focus_owner() in cats:
+		sound("back")
+		cats[cat].grab_focus()
+	elif page != "home":
+		sound("back")
+		go("home")
+
+func options() -> void:
+	var f := get_viewport().gui_get_focus_owner()
+	if f is Item and not overlay:
+		f.options.emit()
+
+func on_focus(it: Item) -> void:
+	if not quiet:
+		sound("move")
+	quiet = false
+	if overlay:
+		return
+	last_focus[page] = it
+	if it.kind == "tile":
+		last_tile = it
+		for n in navs:
+			n.focus_neighbor_top = n.get_path_to(it)
+		scroll_row(it)
+	elif it.kind == "nav":
+		last_nav = it
+		for t in tiles:
+			t.focus_neighbor_bottom = t.get_path_to(it)
+	elif it.kind == "cell":
+		ensure(grid_scroll, it)
+	elif it.kind == "cat":
+		if cats.find(it) != cat:
+			show_cat(cats.find(it))
+	elif it.kind == "row":
+		ensure(rows_scroll, it)
+	hints.queue_redraw()
+
+func ensure(s: ScrollContainer, it: Control) -> void:
+	await get_tree().process_frame
+	if not is_instance_valid(it):
+		return
+	var y := it.global_position.y - s.global_position.y
+	var t := s.scroll_vertical
+	if y < 30:
+		t += int(y - 30)
+	elif y + it.size.y > s.size.y - 30:
+		t += int(y + it.size.y - s.size.y + 30)
+	else:
+		return
+	create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT).tween_property(s, "scroll_vertical", t, 0.15)
+
+func scroll_row(it: Item) -> void:
+	var x := row.position.x
+	var l := x + it.position.x
+	if l < MARGIN:
+		x += MARGIN - l
+	elif l + TILE > size.x - MARGIN:
+		x -= l + TILE - (size.x - MARGIN)
+	create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT).tween_property(row, "position:x", x, 0.18)
+
+# ------------------------------------------------------------ pages
+
+func go(p: String) -> void:
+	if overlay:
+		close_overlay()
+	page = p
+	for k in pages:
+		pages[k].visible = k == p
+	top.queue_redraw()
+	hints.queue_redraw()
+	var c: Control = pages[p]
+	c.modulate.a = 0
+	create_tween().tween_property(c, "modulate:a", 1.0, 0.12)
+	quiet = true
+	if p == "settings":
+		show_cat(cat)
+		cats[cat].grab_focus()
+	elif p == "apps":
+		if grid.get_child_count():
+			grid.get_child(0).grab_focus()
+	elif last_focus.has("home") and is_instance_valid(last_focus.home):
+		last_focus.home.grab_focus()
+	elif tiles.size():
+		tiles[0].grab_focus()
+
+func clear(c: Node) -> void:
+	for x in c.get_children():
+		c.remove_child(x)
+		x.queue_free()
+
+func build_home() -> void:
+	clear(pages.home)
+	tiles.clear()
+	navs.clear()
+	last_focus.erase("home")
+	row = Control.new()
+	row.position = Vector2(MARGIN, 0)
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	pages.home.add_child(row)
+	for id in cfg.pins:
+		if by_id.has(id):
+			var a: Dictionary = by_id[id]
+			var t := Item.new(self, "tile", a.name)
+			t.data = a
+			t.pressed.connect(launch.bind(a))
+			t.options.connect(tile_menu.bind(a))
+			add_tile(t)
+			icon_queue.append([t, a])
+	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
+	more.pressed.connect(go.bind("apps"))
+	add_tile(more)
+	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", open.bind("~")], ["写真", "photo", open.bind(OS.get_system_dir(OS.SYSTEM_DIR_PICTURES))], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): api(["desktop"])], ["電源", "power", power_menu]]:
+		var i := Item.new(self, "nav", n[0], n[1])
+		i.danger = n[1] == "power"
+		i.pressed.connect(n[2])
+		pages.home.add_child(i)
+		navs.append(i)
+	for i in navs.size():
+		navs[i].focus_neighbor_left = navs[i].get_path_to(navs[posmod(i - 1, navs.size())])
+		navs[i].focus_neighbor_right = navs[i].get_path_to(navs[(i + 1) % navs.size()])
+		navs[i].focus_neighbor_bottom = NodePath(".")
+	for t in tiles:
+		t.focus_neighbor_bottom = t.get_path_to(navs[0])
+		t.focus_neighbor_top = NodePath(".")
+	last_tile = tiles[0]
+	layout()
+
+func add_tile(t: Item) -> void:
+	t.custom_minimum_size = Vector2(TILE, TILE)
+	t.size = t.custom_minimum_size
+	t.position = Vector2(tiles.size() * (TILE + 30), 0)
+	row.add_child(t)
+	tiles.append(t)
+
+func layout() -> void:
+	queue_redraw()
+	if row:
+		row.position.y = size.y * 0.29
+		var w := 176.0
+		var x := (size.x - w * navs.size()) / 2
+		for n in navs:
+			n.size = Vector2(w, 156)
+			n.position = Vector2(x, size.y * 0.735)
+			x += w
+
+func make_scroll(parent: Control, l: float, t: float, r: float, b: float) -> ScrollContainer:
+	var s := ScrollContainer.new()
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.set_anchors_preset(PRESET_FULL_RECT)
+	s.offset_left = l
+	s.offset_top = t
+	s.offset_right = -r
+	s.offset_bottom = -b
+	parent.add_child(s)
+	return s
+
+func pad_box(s: ScrollContainer, inner: Control) -> void:
+	var m := MarginContainer.new()
+	for k in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + k, 24)
+	m.size_flags_horizontal = SIZE_EXPAND_FILL
+	m.mouse_filter = MOUSE_FILTER_PASS
+	inner.mouse_filter = MOUSE_FILTER_PASS
+	m.add_child(inner)
+	s.add_child(m)
+
+func build_apps() -> void:
+	var p: Control = pages.apps
+	var hb := HBoxContainer.new()
+	hb.position = Vector2(MARGIN, 150)
+	hb.add_theme_constant_override("separation", 8)
+	p.add_child(hb)
+	for i in TABS.size():
+		var t := Item.new(self, "tab", TABS[i][0])
+		t.focus_mode = FOCUS_NONE
+		t.custom_minimum_size = Vector2(Item.BOLD.get_string_size(TABS[i][0], 0, -1, 24).x + 56, 56)
+		t.pressed.connect(func(): switch_tab(i - tab))
+		hb.add_child(t)
+		tab_items.append(t)
+	grid_scroll = make_scroll(p, MARGIN - 24, 226, MARGIN - 40, 100)
+	grid = GridContainer.new()
+	grid.columns = 7
+	grid.add_theme_constant_override("h_separation", 24)
+	grid.add_theme_constant_override("v_separation", 24)
+	pad_box(grid_scroll, grid)
+	fill_grid()
+
+func fill_grid() -> void:
+	clear(grid)
+	grid_scroll.scroll_vertical = 0
+	for i in tab_items.size():
+		tab_items[i].selected = i == tab
+		tab_items[i].queue_redraw()
+	var want: Array = TABS[tab][1]
+	for a in apps:
+		var ok: bool = want.is_empty() or (a.kind == "steam" and tab == 1)
+		for c in a.get("categories", []):
+			ok = ok or c in want
+		if not ok:
+			continue
+		var it := Item.new(self, "cell", a.name)
+		it.custom_minimum_size = Vector2(218, 204)
+		it.selected = a.id in cfg.pins
+		it.data = a
+		it.mouse_filter = MOUSE_FILTER_PASS
+		it.pressed.connect(launch.bind(a))
+		it.options.connect(tile_menu.bind(a))
+		grid.add_child(it)
+		icon_queue.append([it, a])
+
+func switch_tab(d: int) -> void:
+	if page != "apps" or overlay:
+		return
+	tab = posmod(tab + d, TABS.size())
+	fill_grid()
+	sound("move")
+	quiet = true
+	if grid.get_child_count():
+		grid.get_child(0).grab_focus()
+
+# ------------------------------------------------------------ settings
+
+func build_settings() -> void:
+	var v := VBoxContainer.new()
+	v.position = Vector2(MARGIN - 20, 170)
+	v.add_theme_constant_override("separation", 6)
+	pages.settings.add_child(v)
+	for i in CATS.size():
+		var c := Item.new(self, "cat", CATS[i][0], CATS[i][1])
+		c.custom_minimum_size = Vector2(420, 88)
+		c.pressed.connect(enter_rows)
+		v.add_child(c)
+		cats.append(c)
+	rows_scroll = make_scroll(pages.settings, 580, 146, MARGIN - 40, 100)
+	rows = VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 18)
+	pad_box(rows_scroll, rows)
+
+func enter_rows() -> void:
+	for r in rows.get_children():
+		if r is Item:
+			r.grab_focus()
+			return
+
+func show_cat(i: int) -> void:
+	cat = i
+	for k in cats.size():
+		cats[k].selected = k == i
+		cats[k].queue_redraw()
+	clear(rows)
+	rows_scroll.scroll_vertical = 0
+	match i:
+		0:
+			var b := add_row("画面の明るさ", "slider", 50)
+			b.adjusted.connect(func(v): later("bright", ["set-brightness", v]))
+			api(["brightness"], func(d): upd(b, d.get("brightness")))
+			dark_row()
+			link("解像度・配置などの詳細", "kcm_kscreen")
+		1:
+			var v := add_row("音量", "slider", stat.get("volume", 0))
+			v.adjusted.connect(func(x): later("vol", ["set-volume", x]))
+			var m := add_row("音を消す", "toggle", stat.get("muted", false))
+			m.pressed.connect(func():
+				upd(m, not m.value)
+				api(["toggle-mute"], func(_d): poll()))
+			sound_row()
+			head("音の出力先")
+			api(["audio"], func(d):
+				if cat != 1: return
+				upd(v, d.get("volume"))
+				upd(m, d.get("muted"))
+				var sinks := []
+				for s in d.get("sinks", []):
+					var r := add_row(s.description, "radio")
+					r.selected = s["default"]
+					sinks.append(r)
+					r.pressed.connect(func():
+						api(["set-sink", s.name])
+						for q in sinks:
+							q.selected = q == r
+							q.queue_redraw())
+				link("音の詳細", "kcm_pulseaudio"))
+		2:
+			api(["network"], func(d):
+				if cat != 2: return
+				var con: Array = d.get("connected", [])
+				add_row("インターネット接続", "value", "接続中" if con.size() else "つながっていません")
+				for c in con:
+					add_row("有線" if c.type == "ethernet" else "Wi-Fi", "value", c.connection)
+				if d.get("has_wifi"):
+					var w := add_row("Wi-Fi", "toggle", d.wifi_enabled)
+					w.pressed.connect(func():
+						upd(w, not w.value)
+						api(["wifi", "on" if w.value else "off"]))
+				link("ネットワークの詳細", "kcm_networkmanagement"))
+		3:
+			api(["bluetooth"], func(d):
+				if cat != 3: return
+				if not d.get("available"):
+					add_row("Bluetooth", "value", "使えません")
+					return
+				var p := add_row("Bluetooth", "toggle", d.powered)
+				p.pressed.connect(func():
+					upd(p, not p.value)
+					api(["bt-power", "on" if p.value else "off"]))
+				head("登録済みの機器")
+				for x in d.devices:
+					var r := add_row(x.name, "toggle", x.connected)
+					r.pressed.connect(func():
+						upd(r, not r.value)
+						api(["bt-connect" if r.value else "bt-disconnect", x.mac]))
+				if d.devices.is_empty():
+					add_row("まだありません", "")
+				link("新しい機器を登録する", "kcm_bluetooth"))
+		4:
+			dark_row()
+			sound_row()
+			var s := add_row("右のボタンで決定する", "toggle", cfg.swap, "任天堂のコントローラーと同じ配置にします")
+			s.pressed.connect(func():
+				cfg.swap = not cfg.swap
+				upd(s, cfg.swap)
+				save()
+				hints.queue_redraw())
+			var path := OS.get_environment("HOME") + "/.config/autostart/tile-home.desktop"
+			var a := add_row("ログインしたら自動で開く", "toggle", FileAccess.file_exists(path))
+			a.pressed.connect(func():
+				if a.value:
+					DirAccess.remove_absolute(path)
+				else:
+					DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+					DirAccess.copy_absolute(OS.get_environment("HOME") + "/.local/share/applications/tile-home.desktop", path)
+				upd(a, FileAccess.file_exists(path)))
+			var r := add_row("タイルを最初の並びに戻す", "link")
+			r.pressed.connect(func(): dialog("タイルを最初の並びに戻しますか？", [["戻す", func():
+				reset_pins()
+				build_home()
+				fill_grid(), true], ["やめる", Callable(), false]]))
+			var q := add_row("Tile Homeを終了する", "link")
+			q.pressed.connect(func(): get_tree().quit())
+		5:
+			api(["sysinfo"], func(d):
+				if cat != 5 or d.is_empty(): return
+				var g := 1073741824.0
+				add_row("空き容量", "value", "%.0f GB / %.0f GB" % [d.disk_free / g, d.disk_total / g])
+				add_row("メモリ", "value", "%.1f GB 使用中 / %.0f GB" % [d.mem_used / g, d.mem_total / g])
+				add_row("OS", "value", d.os)
+				add_row("CPU", "value", d.cpu)
+				add_row("GPU", "value", d.gpu)
+				add_row("パソコンの名前", "value", d.hostname)
+				link("すべてのシステム設定を開く", ""))
+
+func add_row(t: String, control := "", value: Variant = "", sub := "") -> Item:
+	var r := Item.new(self, "row", t)
+	r.control = control
+	r.value = value if value != null else 0
+	r.sub = sub
+	r.custom_minimum_size = Vector2(0, 100)
+	r.size_flags_horizontal = SIZE_EXPAND_FILL
+	r.mouse_filter = MOUSE_FILTER_PASS
+	rows.add_child(r)
+	r.focus_neighbor_left = r.get_path_to(cats[cat])
+	r.focus_neighbor_right = NodePath(".")
+	if rows.get_child(0) == r:
+		cats[cat].focus_neighbor_right = cats[cat].get_path_to(r)
+	return r
+
+func head(t: String) -> void:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_override("font", Item.BOLD)
+	l.add_theme_font_size_override("font_size", 24)
+	l.add_theme_color_override("font_color", col.sub)
+	rows.add_child(l)
+
+func link(t: String, kcm: String) -> void:
+	add_row(t, "link").pressed.connect(func(): api(["settings", kcm]))
+
+func dark_row() -> void:
+	var r := add_row("暗い画面にする", "toggle", cfg.dark)
+	r.pressed.connect(func():
+		cfg.dark = not cfg.dark
+		upd(r, cfg.dark)
+		col = DARK if cfg.dark else LIGHT
+		save()
+		redraw_all(self))
+
+func sound_row() -> void:
+	var r := add_row("操作音を鳴らす", "toggle", cfg.sounds)
+	r.pressed.connect(func():
+		cfg.sounds = not cfg.sounds
+		upd(r, cfg.sounds)
+		save())
+
+func redraw_all(n: Node) -> void:
+	if n is CanvasItem:
+		n.queue_redraw()
+	if n is Label:
+		n.add_theme_color_override("font_color", col.sub)
+	for c in n.get_children():
+		redraw_all(c)
+
+func upd(it, v: Variant) -> void:
+	if is_instance_valid(it) and v != null:
+		it.value = v
+		it.queue_redraw()
+
+func later(key: String, args: Array) -> void:
+	# Coalesce slider changes: only the newest value is sent.
+	var first := not pending.has(key)
+	pending[key] = args
+	if first:
+		await get_tree().create_timer(0.12).timeout
+		var a: Array = pending[key]
+		pending.erase(key)
+		api(a, func(_d): poll())
+
+# ------------------------------------------------------------ actions
+
+func launch(a: Dictionary) -> void:
+	if launching:
+		return
+	launching = true
+	show_overlay("Launch")
+	var l := Label.new()
+	l.text = "%s を開いています…" % a.name
+	l.add_theme_font_override("font", Item.BOLD)
+	l.add_theme_font_size_override("font_size", 40)
+	l.add_theme_color_override("font_color", Color.WHITE)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.set_anchors_preset(PRESET_FULL_RECT)
+	overlay.add_child(l)
+	if a.kind == "steam":
+		api(["launch-steam", a.appid])
+	else:
+		api(["launch", a.path])
+	await get_tree().create_timer(6.0 if a.kind == "steam" else 4.0).timeout
+	launching = false
+	if overlay and overlay.name == "Launch":
+		close_overlay()
+
+func open(target: String) -> void:
+	api(["open", target])
+
+func power_menu() -> void:
+	dialog("電源", [["スリープ", func(): api(["power", "suspend"]), false], ["再起動", func(): api(["power", "reboot"]), false], ["電源を切る", func(): api(["power", "shutdown"]), true], ["ログアウト", func(): api(["power", "logout"]), false], ["やめる", Callable(), false]])
+
+func tile_menu(a: Dictionary) -> void:
+	var i: int = cfg.pins.find(a.id)
+	var b := []
+	if i < 0:
+		b.append(["ホームに追加", func():
+			cfg.pins.append(a.id)
+			pins_changed(a.id), false])
+	else:
+		if page == "home":
+			if i > 0:
+				b.append(["左へ動かす", swap_pin.bind(i, i - 1), false])
+			if i < cfg.pins.size() - 1:
+				b.append(["右へ動かす", swap_pin.bind(i, i + 1), false])
+		b.append(["ホームから外す", func():
+			cfg.pins.remove_at(i)
+			pins_changed(""), true])
+	b.append(["やめる", Callable(), false])
+	dialog(a.name, b)
+
+func swap_pin(i: int, j: int) -> void:
+	var t = cfg.pins[i]
+	cfg.pins[i] = cfg.pins[j]
+	cfg.pins[j] = t
+	pins_changed(t)
+
+func pins_changed(id: String) -> void:
+	save()
+	build_home()
+	for c in grid.get_children():
+		c.selected = c.data.id in cfg.pins
+		c.queue_redraw()
+	if page == "home":
+		for t in tiles:
+			if t.data.get("id", "") == id:
+				t.grab_focus()
+				return
+		tiles[0].grab_focus()
+
+func show_overlay(n: String) -> void:
+	if overlay:
+		close_overlay()
+	overlay_back = get_viewport().gui_get_focus_owner()
+	pages[page].focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+	overlay = ColorRect.new()
+	overlay.name = n
+	overlay.color = Color(0, 0, 0, 0.6)
+	overlay.set_anchors_preset(PRESET_FULL_RECT)
+	add_child(overlay)
+
+func close_overlay() -> void:
+	var o := overlay
+	overlay = null
+	remove_child(o)
+	o.queue_free()
+	pages[page].focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+	quiet = true
+	if is_instance_valid(overlay_back) and overlay_back.is_inside_tree():
+		overlay_back.grab_focus()
+
+func dialog(t: String, buttons: Array) -> void:
+	show_overlay("Dialog")
+	var h := 150.0 + buttons.size() * 104
+	var p := Panel.new()
+	var s := StyleBoxFlat.new()
+	s.bg_color = col.bg
+	s.set_corner_radius_all(32)
+	p.add_theme_stylebox_override("panel", s)
+	p.size = Vector2(720, h)
+	p.position = (size - p.size) / 2
+	overlay.add_child(p)
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_override("font", Item.BOLD)
+	l.add_theme_font_size_override("font_size", 32)
+	l.add_theme_color_override("font_color", col.text)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.position = Vector2(40, 40)
+	l.size = Vector2(640, 50)
+	p.add_child(l)
+	var y := 120.0
+	var first: Item
+	for b in buttons:
+		var i := Item.new(self, "button", b[0])
+		i.danger = b[2]
+		i.position = Vector2(60, y)
+		i.size = Vector2(600, 84)
+		i.pressed.connect(func():
+			close_overlay()
+			if b[1].is_valid():
+				b[1].call())
+		p.add_child(i)
+		if not first:
+			first = i
+		y += 104
+	quiet = true
+	first.grab_focus()
+
+# ------------------------------------------------------------ images
+
+func load_tex(path: String) -> Texture2D:
+	if path == "":
+		return null
+	if tex_cache.has(path):
+		return tex_cache[path]
+	var im := Image.new()
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return null
+	if path.ends_with(".svg"):
+		if im.load_svg_from_buffer(bytes, 1.0) != OK or im.is_empty():
+			return null
+		var k := 256.0 / maxf(im.get_width(), im.get_height())
+		im.load_svg_from_buffer(bytes, k)
+	else:
+		# Extensions lie sometimes, so go by the file signature.
+		var err := im.load_png_from_buffer(bytes) if bytes[0] == 0x89 else (im.load_jpg_from_buffer(bytes) if bytes[0] == 0xFF else im.load_webp_from_buffer(bytes))
+		if err != OK:
+			return null
+	im.generate_mipmaps()
+	tex_cache[path] = ImageTexture.create_from_image(im)
+	return tex_cache[path]
+
+func set_icon(it: Item, a: Dictionary) -> void:
+	if a.kind == "steam":
+		var im: Dictionary = a.images
+		if it.kind == "tile":
+			for k in ["library_600x900", "library_hero", "library_header", "header", "other"]:
+				var t := load_tex(im.get(k, ""))
+				if t:
+					it.set_cover(t)
+					if k == "library_hero":
+						it.logo = load_tex(im.get("logo", ""))
+					break
+		else:
+			it.tex = load_tex(im.get("logo", im.get("header", im.get("other", ""))))
+	else:
+		it.tex = load_tex(a.icon)
+		if it.tex and it.kind == "tile":
+			var s: Image = it.tex.get_image()
+			s.clear_mipmaps()
+			s.convert(Image.FORMAT_RGBA8)
+			s.resize(16, 16)
+			var sum := Vector3.ZERO
+			var w := 0.0
+			for y in 16:
+				for x in 16:
+					var c := s.get_pixel(x, y)
+					var k := c.a * (0.05 + c.s)
+					sum += Vector3(c.r, c.g, c.b) * k
+					w += k
+			if w > 0:
+				sum /= w
+				it.tint = Color(sum.x, sum.y, sum.z)
+	it.queue_redraw()
+
+# ------------------------------------------------------------ chrome
+
+func say(c: Control, f: Font, s: String, pos: Vector2, fs: int, k: Color) -> float:
+	c.draw_string(f, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, k)
+	return f.get_string_size(s, 0, -1, fs).x
+
+func draw_top() -> void:
+	if page == "home":
+		top.draw_circle(Vector2(MARGIN + 36, 84), 38, col.accent, true, -1, true)
+		var i := user.left(1).to_upper()
+		var w := Item.BOLD.get_string_size(i, 0, -1, 36).x
+		say(top, Item.BOLD, i, Vector2(MARGIN + 36 - w / 2, 97), 36, Color.WHITE)
+		say(top, Item.REG, user, Vector2(MARGIN + 94, 94), 28, col.text)
+	else:
+		say(top, Item.BOLD, "設定" if page == "settings" else "すべてのアプリ", Vector2(MARGIN, 98), 40, col.text)
+		top.draw_line(Vector2(MARGIN - 40, 134), Vector2(size.x - MARGIN + 40, 134), col.line, 2)
+	var n := Time.get_datetime_dict_from_system()
+	var clock := "%d:%02d" % [n.hour, n.minute]
+	var date := "%d月%d日（%s）" % [n.month, n.day, "日月火水木金土"[n.weekday]]
+	var x := size.x - MARGIN - Item.BOLD.get_string_size(clock, 0, -1, 40).x
+	say(top, Item.BOLD, clock, Vector2(x, 98), 40, col.text)
+	x -= Item.REG.get_string_size(date, 0, -1, 24).x + 24
+	say(top, Item.REG, date, Vector2(x, 94), 24, col.sub)
+	if stat.is_empty():
+		return
+	var con: Array = stat.net.connected
+	var ni := "offline" if con.is_empty() else ("wifi" if con[0].type == "wifi" else "net")
+	x -= 62
+	top.draw_texture_rect(Icons.tex(ni), Rect2(x, 66, 38, 38), false, col.text)
+	x -= 54
+	top.draw_texture_rect(Icons.tex("mute" if stat.muted else "sound"), Rect2(x, 66, 38, 38), false, col.text)
+
+func draw_hints() -> void:
+	var y := size.y - 74
+	hints.draw_line(Vector2(MARGIN - 40, y), Vector2(size.x - MARGIN + 40, y), col.line, 2)
+	var pad := has_pad()
+	var h := [[("B" if cfg.swap else "A") if pad else "Enter", "決定", act.bind("ui_accept")]]
+	if page != "home":
+		h.append([("A" if cfg.swap else "B") if pad else "Esc", "もどる", back])
+	var f := get_viewport().gui_get_focus_owner()
+	if f is Item and f.data.has("id"):
+		h.append(["X", "メニュー", options])
+	if page == "apps":
+		h.append(["LR" if pad else "Q / E", "種類を切りかえ", switch_tab.bind(1)])
+	var x := size.x - MARGIN
+	h.reverse()
+	hint_hits.clear()
+	for k in h:
+		var right := x
+		x -= Item.REG.get_string_size(k[1], 0, -1, 24).x
+		say(hints, Item.REG, k[1], Vector2(x, y + 47), 24, col.text)
+		var w := Item.BOLD.get_string_size(k[0], 0, -1, 20).x
+		var bw := maxf(36, w + 22)
+		x -= bw + 10
+		var s := StyleBoxFlat.new()
+		s.bg_color = col.text
+		s.set_corner_radius_all(18)
+		hints.draw_style_box(s, Rect2(x, y + 20, bw, 36))
+		say(hints, Item.BOLD, k[0], Vector2(x + (bw - w) / 2, y + 45), 20, col.bg)
+		hint_hits.append([Rect2(x - 12, y + 4, right - x + 24, 70), k[2]])
+		x -= 36
+
+func has_pad() -> bool:
+	for j in Input.get_connected_joypads():
+		if Input.is_joy_known(j):
+			return true
+	return false
+
+func make_sounds() -> void:
+	for s in [["move", 1250.0, 0.035, 0.10], ["ok", 880.0, 0.11, 0.18], ["back", 520.0, 0.09, 0.16]]:
+		var data := PackedByteArray()
+		var n := int(44100 * s[2])
+		data.resize(n * 2)
+		for i in n:
+			var t := i / 44100.0
+			var env := exp(-t / s[2] * 5.0) * minf(1.0, i / 60.0)
+			data.encode_s16(i * 2, int(sin(TAU * s[1] * t) * env * s[3] * 32767))
+		var w := AudioStreamWAV.new()
+		w.format = AudioStreamWAV.FORMAT_16_BITS
+		w.mix_rate = 44100
+		w.data = data
+		var p := AudioStreamPlayer.new()
+		p.stream = w
+		add_child(p)
+		players[s[0]] = p
+
+func sound(n: String) -> void:
+	if cfg.sounds and active:
+		players[n].play()
+
+# ------------------------------------------------------------ self test
+
+func shot(dir: String, n: String) -> void:
+	await get_tree().create_timer(0.9).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(dir + "/" + n + ".png")
+
+func foc() -> String:
+	var f := get_viewport().gui_get_focus_owner()
+	return "%s:%s" % [f.kind, f.title] if f is Item else str(f)
+
+func selftest(dir: String) -> void:
+	# Drives the real input path; never launches apps or touches power.
+	active = true
+	await shot(dir, "home")
+	print("start ", foc())
+	act("ui_right"); print("right ", foc())
+	act("ui_down"); print("down ", foc())
+	act("ui_up"); print("up ", foc())
+	for i in 12: act("ui_right")
+	print("end ", foc())
+	await shot(dir, "home_end")
+	for i in 12: act("ui_left")
+	options(); print("menu ", foc())
+	await shot(dir, "menu")
+	act("ui_up"); act("ui_down"); print("menu-down ", foc())
+	back(); print("closed ", foc())
+	go("apps"); print("apps ", foc())
+	await shot(dir, "apps")
+	act("ui_down"); act("ui_down"); act("ui_down"); act("ui_down"); print("apps-down ", foc())
+	await shot(dir, "apps_down")
+	switch_tab(1); print("tab ", foc())
+	await shot(dir, "hint")
+	for h in hint_hits:
+		if h[1] == back:
+			var m := InputEventMouseButton.new()
+			m.button_index = MOUSE_BUTTON_LEFT
+			m.pressed = true
+			m.position = h[0].get_center()
+			get_viewport().push_input(m, true)
+			break
+	print("hint-click page=", page)
+	go("settings"); print("settings ", foc())
+	await shot(dir, "set0")
+	for i in 5:
+		act("ui_down")
+		await shot(dir, "set%d" % (i + 1))
+		print("cat ", foc())
+	act("ui_right"); print("row ", foc())
+	act("ui_down"); print("row-down ", foc())
+	back(); print("back ", foc())
+	back(); print("back ", foc())
+	navs[6].grab_focus()
+	act("ui_accept"); print("power ", foc())
+	await shot(dir, "power")
+	back()
+	col = DARK
+	redraw_all(self)
+	await shot(dir, "dark")
+	get_tree().quit()

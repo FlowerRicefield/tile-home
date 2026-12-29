@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""Tile Home backend: system queries and actions for the Godot UI.
+
+Every command prints one JSON document to stdout.
+"""
+import configparser
+import glob
+import gzip
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+CACHE = os.path.join(HOME, ".cache", "tile-home")
+STEAM_ROOT = os.path.join(HOME, ".var/app/com.valvesoftware.Steam/.local/share/Steam")
+if not os.path.isdir(STEAM_ROOT):
+    STEAM_ROOT = os.path.join(HOME, ".local/share/Steam")
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False))
+    sys.stdout.flush()
+
+
+def run(cmd, timeout=5):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.stdout.strip()
+    except Exception:
+        return ""
+
+
+def spawn(cmd, cwd=None):
+    subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+# ---------------------------------------------------------------- apps
+
+def data_dirs():
+    dirs = [os.path.join(HOME, ".local/share")]
+    env = os.environ.get("XDG_DATA_DIRS", "")
+    dirs += [d for d in env.split(":") if d]
+    dirs += ["/usr/local/share", "/usr/share", "/var/lib/flatpak/exports/share",
+             os.path.join(HOME, ".local/share/flatpak/exports/share")]
+    seen, res = set(), []
+    for d in dirs:
+        d = os.path.realpath(d)
+        if d not in seen and os.path.isdir(d) and "hermes" not in d:
+            seen.add(d)
+            res.append(d)
+    return res
+
+
+def read_desktop(path):
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            cp.read_string(f.read())
+        return dict(cp["Desktop Entry"])
+    except Exception:
+        return None
+
+
+def loc(entry, key):
+    for k in (key + "[ja_JP]", key + "[ja]", key):
+        if entry.get(k):
+            return entry[k]
+    return ""
+
+
+def icon_theme():
+    theme = ""
+    try:
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.read(os.path.join(HOME, ".config/kdeglobals"))
+        theme = cp.get("Icons", "Theme", fallback="")
+    except Exception:
+        pass
+    return theme or "breeze"
+
+
+_icon_index = None
+
+
+def build_icon_index():
+    """name -> list of (score, path)."""
+    global _icon_index
+    if _icon_index is not None:
+        return _icon_index
+    themes = [icon_theme()]
+    # follow Inherits
+    i = 0
+    while i < len(themes):
+        for base in data_dirs():
+            idx = os.path.join(base, "icons", themes[i], "index.theme")
+            if os.path.exists(idx):
+                cp = configparser.ConfigParser(interpolation=None, strict=False)
+                try:
+                    cp.read(idx)
+                    for t in cp.get("Icon Theme", "Inherits", fallback="").split(","):
+                        t = t.strip()
+                        if t and t not in themes:
+                            themes.append(t)
+                except Exception:
+                    pass
+        i += 1
+    if "hicolor" in themes:
+        themes.remove("hicolor")
+    themes.append("hicolor")
+    index = {}
+    for rank, theme in enumerate(themes):
+        for base in data_dirs() + [os.path.join(HOME, ".icons")]:
+            root = os.path.join(base if base.endswith(".icons") else os.path.join(base, "icons"), theme)
+            if base.endswith(".icons"):
+                root = os.path.join(base, theme)
+            if not os.path.isdir(root):
+                continue
+            for dp, _dn, fns in os.walk(root):
+                rel = dp[len(root):]
+                if "/apps" not in rel and "/places" not in rel and "/devices" not in rel \
+                        and "/categories" not in rel and "/preferences" not in rel \
+                        and "/mimetypes" not in rel and "/actions" not in rel and "/status" not in rel:
+                    continue
+                m = re.search(r"/(\d+)(?:x\d+)?(?:@\d)?(?:/|$)", rel + "/")
+                size = int(m.group(1)) if m else (512 if "scalable" in rel else 32)
+                for fn in fns:
+                    name, ext = os.path.splitext(fn)
+                    if ext not in (".svg", ".svgz", ".png"):
+                        continue
+                    if name.endswith("-symbolic"):
+                        continue
+                    score = min(size, 512) + (1 if ext != ".png" else 0) - rank * 1000
+                    if "/apps" in rel:
+                        score += 5
+                    index.setdefault(name, []).append((score, os.path.join(dp, fn)))
+    for d in ("/usr/share/pixmaps",):
+        if os.path.isdir(d):
+            for fn in os.listdir(d):
+                name, ext = os.path.splitext(fn)
+                if ext in (".svg", ".png", ".xpm"):
+                    index.setdefault(name, []).append((-5000, os.path.join(d, fn)))
+    _icon_index = index
+    return index
+
+
+def usable_icon(path):
+    if path.endswith(".svgz"):
+        os.makedirs(os.path.join(CACHE, "icons"), exist_ok=True)
+        dst = os.path.join(CACHE, "icons", hashlib.md5(path.encode()).hexdigest() + ".svg")
+        if not os.path.exists(dst):
+            try:
+                with gzip.open(path) as f, open(dst, "wb") as g:
+                    g.write(f.read())
+            except Exception:
+                return ""
+        return dst
+    if path.endswith(".xpm"):
+        return ""
+    return path
+
+
+def resolve_icon(name):
+    if not name:
+        return ""
+    if os.path.isabs(name):
+        return usable_icon(name) if os.path.exists(name) else ""
+    cands = build_icon_index().get(name)
+    if not cands:
+        return ""
+    cands.sort(reverse=True)
+    for _s, p in cands:
+        u = usable_icon(p)
+        if u:
+            return u
+    return ""
+
+
+def current_desktops():
+    return [d.lower() for d in os.environ.get("XDG_CURRENT_DESKTOP", "KDE").split(":") if d]
+
+
+def list_apps():
+    desks = current_desktops()
+    apps, seen = [], set()
+    for base in data_dirs():
+        adir = os.path.join(base, "applications")
+        if not os.path.isdir(adir):
+            continue
+        for path in sorted(glob.glob(os.path.join(adir, "**/*.desktop"), recursive=True)):
+            did = os.path.relpath(path, adir).replace("/", "-")
+            if did in seen:
+                continue
+            seen.add(did)
+            e = read_desktop(path)
+            if not e or e.get("Type") != "Application":
+                continue
+            if e.get("NoDisplay", "").lower() == "true" or e.get("Hidden", "").lower() == "true":
+                continue
+            if not e.get("Exec"):
+                continue
+            only = [d.lower() for d in e.get("OnlyShowIn", "").split(";") if d]
+            if only and not set(only) & set(desks):
+                continue
+            nots = [d.lower() for d in e.get("NotShowIn", "").split(";") if d]
+            if set(nots) & set(desks):
+                continue
+            te = e.get("TryExec")
+            if te and not (os.path.exists(te) or shutil.which(te)):
+                continue
+            cats = [c for c in e.get("Categories", "").split(";") if c]
+            if "Settings" in cats and did.startswith(("kcm_", "org.kde.kcm")):
+                continue
+            apps.append({
+                "id": did,
+                "path": path,
+                "name": loc(e, "Name"),
+                "generic": loc(e, "GenericName"),
+                "comment": loc(e, "Comment"),
+                "icon": resolve_icon(e.get("Icon", "")),
+                "categories": cats,
+                "kind": "app",
+            })
+    apps.sort(key=lambda a: a["name"].lower())
+    return apps
+
+
+def expand_exec(e, path):
+    exe = e.get("Exec", "")
+    exe = exe.replace("%%", "\x00")
+    exe = re.sub(r"%[fFuUdDnNvm]", "", exe)
+    icon = e.get("Icon", "")
+    exe = exe.replace("%i", ("--icon " + shlex.quote(icon)) if icon else "")
+    exe = exe.replace("%c", shlex.quote(loc(e, "Name")))
+    exe = exe.replace("%k", shlex.quote(path))
+    exe = exe.replace("\x00", "%")
+    try:
+        return shlex.split(exe)
+    except ValueError:
+        return exe.split()
+
+
+def launch(path):
+    e = read_desktop(path)
+    if not e:
+        return {"ok": False, "error": "not found"}
+    argv = expand_exec(e, path)
+    if not argv:
+        return {"ok": False, "error": "empty exec"}
+    if e.get("Terminal", "").lower() == "true":
+        term = shutil.which("konsole") or shutil.which("alacritty") or shutil.which("kitty")
+        if term:
+            argv = [term, "-e"] + argv
+    cwd = e.get("Path") or None
+    if cwd and not os.path.isdir(cwd):
+        cwd = None
+    spawn(argv, cwd=cwd or HOME)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- steam
+
+SKIP_STEAM = re.compile(r"proton|steam linux runtime|steamworks|redistributable|steamvr", re.I)
+
+
+def steam_images(appid):
+    base = os.path.join(STEAM_ROOT, "appcache/librarycache", str(appid))
+    found = {}
+    if os.path.isdir(base):
+        for p in glob.glob(os.path.join(base, "**/*"), recursive=True):
+            fn = os.path.basename(p)
+            for key in ("library_hero.jpg", "logo.png", "library_600x900.jpg", "header.jpg",
+                        "library_header.jpg"):
+                if fn == key:
+                    found[key.split(".")[0]] = p
+        if not found:
+            jpgs = glob.glob(os.path.join(base, "*.jpg"))
+            if jpgs:
+                found["other"] = jpgs[0]
+    # older flat layout
+    flat = os.path.join(STEAM_ROOT, "appcache/librarycache")
+    for key, fn in (("library_hero", f"{appid}_library_hero.jpg"), ("logo", f"{appid}_logo.png"),
+                    ("library_600x900", f"{appid}_library_600x900.jpg"), ("header", f"{appid}_header.jpg")):
+        p = os.path.join(flat, fn)
+        if key not in found and os.path.exists(p):
+            found[key] = p
+    return found
+
+
+def list_steam():
+    games = []
+    libs = [os.path.join(STEAM_ROOT, "steamapps")]
+    vdf = os.path.join(STEAM_ROOT, "steamapps/libraryfolders.vdf")
+    if os.path.exists(vdf):
+        for m in re.finditer(r'"path"\s+"([^"]+)"', open(vdf, errors="replace").read()):
+            p = os.path.join(m.group(1), "steamapps")
+            if p not in libs:
+                libs.append(p)
+    for lib in libs:
+        for acf in glob.glob(os.path.join(lib, "appmanifest_*.acf")):
+            txt = open(acf, errors="replace").read()
+            am = re.search(r'"appid"\s+"(\d+)"', txt)
+            nm = re.search(r'"name"\s+"([^"]+)"', txt)
+            if not am or not nm or SKIP_STEAM.search(nm.group(1)):
+                continue
+            lu = re.search(r'"LastPlayed"\s+"(\d+)"', txt)
+            games.append({
+                "id": "steam:" + am.group(1),
+                "appid": am.group(1),
+                "name": nm.group(1),
+                "images": steam_images(am.group(1)),
+                "last_played": int(lu.group(1)) if lu else 0,
+                "kind": "steam",
+            })
+    games.sort(key=lambda g: -g["last_played"])
+    return games
+
+
+def launch_steam(appid):
+    url = f"steam://rungameid/{appid}"
+    if os.path.isdir(os.path.join(HOME, ".var/app/com.valvesoftware.Steam")):
+        spawn(["flatpak", "run", "com.valvesoftware.Steam", url])
+    else:
+        spawn(["steam", url])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- status / settings
+
+def brightness_display():
+    names = run(["qdbus6", "org.kde.ScreenBrightness", "/org/kde/ScreenBrightness",
+                 "org.kde.ScreenBrightness.DisplaysDBusNames"]).split()
+    return names[0] if names else ""
+
+
+def get_brightness():
+    d = brightness_display()
+    if d:
+        obj = "/org/kde/ScreenBrightness/" + d
+        cur = run(["qdbus6", "org.kde.ScreenBrightness", obj, "org.kde.ScreenBrightness.Display.Brightness"])
+        mx = run(["qdbus6", "org.kde.ScreenBrightness", obj, "org.kde.ScreenBrightness.Display.MaxBrightness"])
+        try:
+            return round(int(cur) * 100 / max(1, int(mx)))
+        except ValueError:
+            pass
+    o = run(["ddcutil", "getvcp", "10", "--brief"], timeout=8)
+    m = re.search(r"C (\d+) (\d+)", o)
+    if m:
+        return round(int(m.group(1)) * 100 / max(1, int(m.group(2))))
+    return None
+
+
+def set_brightness(pct):
+    pct = max(0, min(100, int(pct)))
+    d = brightness_display()
+    if d:
+        obj = "/org/kde/ScreenBrightness/" + d
+        mx = run(["qdbus6", "org.kde.ScreenBrightness", obj, "org.kde.ScreenBrightness.Display.MaxBrightness"])
+        try:
+            val = round(int(mx) * pct / 100)
+            run(["qdbus6", "org.kde.ScreenBrightness", obj,
+                 "org.kde.ScreenBrightness.Display.SetBrightness", str(val), "0"])
+            return {"ok": True}
+        except ValueError:
+            pass
+    run(["ddcutil", "setvcp", "10", str(pct)], timeout=10)
+    return {"ok": True}
+
+
+def get_volume():
+    o = run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+    m = re.search(r"([\d.]+)", o)
+    return (round(float(m.group(1)) * 100) if m else None), ("MUTED" in o)
+
+
+def audio():
+    vol, muted = get_volume()
+    default = run(["pactl", "get-default-sink"])
+    sinks = []
+    try:
+        for s in json.loads(run(["pactl", "-f", "json", "list", "sinks"]) or "[]"):
+            sinks.append({"name": s.get("name"), "description": s.get("description"),
+                          "default": s.get("name") == default})
+    except Exception:
+        pass
+    return {"volume": vol, "muted": muted, "sinks": sinks}
+
+
+def network():
+    devs = []
+    for line in run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev"]).splitlines():
+        parts = line.split(":")
+        if len(parts) >= 4 and parts[1] in ("ethernet", "wifi") and parts[2].startswith("connected") \
+                and "externally" not in parts[2]:
+            devs.append({"device": parts[0], "type": parts[1], "connection": ":".join(parts[3:])})
+    wifi = run(["nmcli", "radio", "wifi"])
+    has_wifi = "wifi" in run(["nmcli", "-t", "-f", "TYPE", "dev"])
+    return {"connected": devs, "wifi_enabled": wifi == "enabled", "has_wifi": has_wifi}
+
+
+def bluetooth():
+    show = run(["bluetoothctl", "show"])
+    if not show or "No default controller" in show:
+        return {"available": False, "powered": False, "devices": []}
+    powered = "Powered: yes" in show
+    devices = []
+    for line in run(["bluetoothctl", "devices", "Paired"]).splitlines():
+        m = re.match(r"Device ([0-9A-F:]{17}) (.+)", line)
+        if m:
+            info = run(["bluetoothctl", "info", m.group(1)])
+            devices.append({"mac": m.group(1), "name": m.group(2), "connected": "Connected: yes" in info})
+    return {"available": True, "powered": powered, "devices": devices}
+
+
+def status():
+    vol, muted = get_volume()
+    net = network()
+    return {"volume": vol, "muted": muted, "net": net}
+
+
+def sysinfo():
+    def readf(p):
+        try:
+            return open(p).read()
+        except Exception:
+            return ""
+    osname = re.search(r'PRETTY_NAME="([^"]+)"', readf("/etc/os-release"))
+    cpu = re.search(r"model name\s*:\s*(.+)", readf("/proc/cpuinfo"))
+    mem = {k: int(v) for k, v in re.findall(r"(\w+):\s+(\d+) kB", readf("/proc/meminfo"))}
+    st = os.statvfs(HOME)
+    up = float(readf("/proc/uptime").split()[0] or 0)
+    gpu = run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"]) or ""
+    return {
+        "hostname": os.uname().nodename,
+        "os": osname.group(1) if osname else "Linux",
+        "kernel": os.uname().release,
+        "cpu": cpu.group(1).strip() if cpu else "",
+        "gpu": gpu.splitlines()[0] if gpu else "",
+        "mem_total": mem.get("MemTotal", 0) * 1024,
+        "mem_used": (mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)) * 1024,
+        "disk_total": st.f_blocks * st.f_frsize,
+        "disk_free": st.f_bavail * st.f_frsize,
+        "uptime": int(up),
+        "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
+    }
+
+
+def power(action):
+    kde = "kde" in current_desktops()
+    if action == "lock":
+        run(["loginctl", "lock-session"])
+    elif action == "suspend":
+        run(["systemctl", "suspend"])
+    elif action == "logout":
+        if kde:
+            spawn(["qdbus6", "org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown.logout"])
+        else:
+            spawn(["gnome-session-quit", "--logout", "--no-prompt"])
+    elif action == "reboot":
+        if kde:
+            spawn(["qdbus6", "org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown.logoutAndReboot"])
+        else:
+            spawn(["systemctl", "reboot"])
+    elif action == "shutdown":
+        if kde:
+            spawn(["qdbus6", "org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown.logoutAndShutdown"])
+        else:
+            spawn(["systemctl", "poweroff"])
+    return {"ok": True}
+
+
+def open_settings(page):
+    kde = "kde" in current_desktops()
+    if kde:
+        spawn(["systemsettings"] + ([page] if page else []))
+    else:
+        gmap = {"kcm_kscreen": "display", "kcm_pulseaudio": "sound", "kcm_networkmanagement": "network",
+                "kcm_bluetooth": "bluetooth", "kcm_about-distro": "system"}
+        spawn(["gnome-control-center"] + ([gmap[page]] if page in gmap else []))
+    return {"ok": True}
+
+
+def kwin_script(js):
+    """Run a one-off KWin script (needed to raise windows on Wayland)."""
+    os.makedirs(CACHE, exist_ok=True)
+    p = os.path.join(CACHE, "kwin.js")
+    with open(p, "w") as f:
+        f.write(js)
+    svc = ["qdbus6", "org.kde.KWin", "/Scripting"]
+    run(svc + ["org.kde.kwin.Scripting.unloadScript", "tile-home"])
+    n = run(svc + ["org.kde.kwin.Scripting.loadScript", p, "tile-home"])
+    run(["qdbus6", "org.kde.KWin", "/Scripting/Script" + n, "org.kde.kwin.Script.run"])
+    run(svc + ["org.kde.kwin.Scripting.unloadScript", "tile-home"])
+    return {"ok": n.isdigit()}
+
+
+FIND = 'const w = workspace.windowList().find(w => w.caption.startsWith("Tile Home") && w.fullScreen);'
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        out({"error": "no command"})
+        return
+    c = a[0]
+    if c == "apps":
+        out({"apps": list_apps(), "steam": list_steam(), "user": os.environ.get("USER", ""),
+             "face": next((p for p in (os.path.join(HOME, ".face.icon"), os.path.join(HOME, ".face"))
+                           if os.path.exists(p)), "")})
+    elif c == "icon":
+        out({"path": resolve_icon(a[1])})
+    elif c == "launch":
+        out(launch(a[1]))
+    elif c == "launch-steam":
+        out(launch_steam(a[1]))
+    elif c == "open":
+        spawn(["xdg-open", os.path.expanduser(a[1])])
+        out({"ok": True})
+    elif c == "status":
+        out(status())
+    elif c == "brightness":
+        out({"brightness": get_brightness()})
+    elif c == "set-brightness":
+        out(set_brightness(a[1]))
+    elif c == "audio":
+        out(audio())
+    elif c == "set-volume":
+        run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{max(0, min(100, int(a[1])))}%"])
+        out({"ok": True})
+    elif c == "toggle-mute":
+        run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+        out({"ok": True})
+    elif c == "set-sink":
+        run(["pactl", "set-default-sink", a[1]])
+        out({"ok": True})
+    elif c == "network":
+        out(network())
+    elif c == "wifi":
+        run(["nmcli", "radio", "wifi", a[1]])
+        out({"ok": True})
+    elif c == "bluetooth":
+        out(bluetooth())
+    elif c == "bt-power":
+        run(["bluetoothctl", "power", a[1]])
+        out({"ok": True})
+    elif c == "bt-connect":
+        run(["bluetoothctl", "connect", a[1]], timeout=15)
+        out({"ok": True})
+    elif c == "bt-disconnect":
+        run(["bluetoothctl", "disconnect", a[1]], timeout=10)
+        out({"ok": True})
+    elif c == "sysinfo":
+        out(sysinfo())
+    elif c == "raise":
+        out(kwin_script(FIND + "if (w) { w.minimized = false; workspace.activeWindow = w; }"))
+    elif c == "desktop":
+        out(kwin_script("for (const w of workspace.windowList()) if (w.minimizable) w.minimized = true;"))
+    elif c == "power":
+        out(power(a[1]))
+    elif c == "settings":
+        out(open_settings(a[1] if len(a) > 1 else ""))
+    else:
+        out({"error": "unknown command " + c})
+
+
+if __name__ == "__main__":
+    main()
