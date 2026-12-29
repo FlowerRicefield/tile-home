@@ -66,6 +66,8 @@ for a in sys.argv[1:]:
         req(4, 2, struct.pack("<II", 0x110, 1))
         time.sleep(0.05)
         req(4, 2, struct.pack("<II", 0x110, 0))
+    elif a in ("press", "release"):
+        req(4, 2, struct.pack("<II", 0x110, 1 if a == "press" else 0))
     elif a.startswith("wait:"):
         time.sleep(float(a[5:]))
     elif a.startswith("shot:"):

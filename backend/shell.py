@@ -51,7 +51,10 @@ class Shell(dbus.service.Object):
         if s == '{"ev":"bye"}':
             finish()
         if s.startswith('{"ev":"keys"'):
-            idle(lambda: set_keys("true" in s))
+            idle(lambda: mode("tile-home-keys", "keys.js", "true" in s))
+            return
+        if s.startswith('{"ev":"float"'):
+            idle(lambda: mode("tile-home-float", "float.qml", "true" in s))
             return
         say(str(s))
 
@@ -72,33 +75,37 @@ def scripting():
 def load(name, file):
     sc = scripting()
     sc.unloadScript(name)
-    sc.loadScript(os.path.join(HERE, file), name, signature="ss")
+    method = sc.loadDeclarativeScript if file.endswith(".qml") else sc.loadScript
+    method(os.path.join(HERE, file), name, signature="ss")
     # Not /Scripting/Script<n>.run: KWin reuses those numbers after an unload, so
     # they can point at someone else's script. start() runs whatever is not running yet.
     sc.start(reply_handler=lambda: None, error_handler=lambda e: say('{"ev":"error"}'))
 
 
-def set_keys(on):
+def mode(name, file, on):
+    """Small extras that exist only while they are needed."""
     try:
         if on:
-            load("tile-home-keys", "keys.js")
+            load(name, file)
         else:
-            scripting().unloadScript("tile-home-keys")
+            scripting().unloadScript(name)
     except dbus.DBusException:
         pass
 
 
-def motion(method):
+def effect(method, name):
     try:
-        dbus.Interface(bus.get_object("org.kde.KWin", "/Effects"), "org.kde.kwin.Effects").get_dbus_method(method)(
-            "tile_home_motion", timeout=2)
+        return dbus.Interface(bus.get_object("org.kde.KWin", "/Effects"), "org.kde.kwin.Effects").get_dbus_method(
+            method)(name, timeout=2)
     except dbus.DBusException:
-        pass
+        return False
 
 
 def finish():
-    motion("unloadEffect")
-    for name in ("tile-home-keys", "tile-home-shell"):
+    effect("unloadEffect", "tile_home_motion")
+    if stretch:
+        effect("loadEffect", "maximize")
+    for name in ("tile-home-keys", "tile-home-float", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
         except dbus.DBusException:
@@ -141,8 +148,13 @@ def beat(_):
 
 
 glib.g_timeout_add(10000, beat, None)
-scripting().unloadScript("tile-home-keys")
-motion("loadEffect")
+for extra in ("tile-home-keys", "tile-home-float"):
+    scripting().unloadScript(extra)
+# KWin's own maximize animation would run on top of ours.
+stretch = bool(effect("isEffectLoaded", "maximize"))
+if stretch:
+    effect("unloadEffect", "maximize")
+effect("loadEffect", "tile_home_motion")
 load("tile-home-shell", "shell.js")
 threading.Thread(target=read_stdin, daemon=True).start()
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))

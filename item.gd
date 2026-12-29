@@ -96,18 +96,18 @@ func _gui_input(e: InputEvent) -> void:
 					if closable and e.position.x > size.x - 48:
 						closed.emit()
 					else:
-						_press()
+						_press(e)
 			elif kind == "task" and close_rect().has_point(e.position):
 				if not e.pressed:
 					closed.emit()
 			elif not e.pressed and Rect2(Vector2.ZERO, size).has_point(e.position):
-				_press()
+				_press(e)
 			accept_event()
 		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
 			options.emit()
 			accept_event()
 	elif e.is_action_pressed("ui_accept"):
-		_press()
+		_press(e)
 		accept_event()
 	elif control == "slider" and (e.is_action_pressed("ui_left", true) or e.is_action_pressed("ui_right", true)):
 		set_value(int(value) + (-5 if e.is_action("ui_left") else 5))
@@ -116,7 +116,10 @@ func _gui_input(e: InputEvent) -> void:
 func close_rect() -> Rect2:
 	return Rect2(size.x - 68, 8, 60, 60)
 
-func _press() -> void:
+func _press(e: InputEvent = null) -> void:
+	# Ctrl means "open next to the app I was using".
+	main.ctrl = main.ctrl_next or (e is InputEventWithModifiers and e.ctrl_pressed)
+	main.ctrl_next = false
 	main.sound("ok")
 	pressed.emit()
 

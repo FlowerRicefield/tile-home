@@ -9,6 +9,9 @@ let cur = null, curId = "", prevId = "", curSince = 0;
 // Two apps side by side. slots[1] is null while the user is still choosing.
 const SPLIT_GAP = 16;
 let split = false, zoom = false, sel = 0, slots = [null, null];
+const big = {};      // apps the user maximized: they cover the whole screen, bar included
+const bornAt = {};
+let floatOn = false;
 let keysOn = false, hoverSlot = -1, hoverFrom = {x: 0, y: 0};
 const saved = {};    // window id -> look before Tile Home changed it
 const tracked = {};
@@ -45,6 +48,7 @@ function half(i) {
 }
 
 function frameFor(w) {
+    if (big[id(w)]) { const g = screen(); return {x: g.x, y: g.y, width: g.width, height: g.height}; }
     const i = slotOf(w);
     return i < 0 || (zoom && i === sel) ? frame() : half(i);
 }
@@ -52,6 +56,27 @@ function frameFor(w) {
 function keys(on) {
     // Shift+Space is only taken from apps while two of them are on screen.
     if (on !== keysOn) { keysOn = on; emit({ev: "keys", on: on}); }
+}
+
+function floating() {
+    // Buttons that appear in the top right corner while an app covers the bar.
+    const on = !home && !paused && !!cur && !cur.fullScreen && !!big[curId];
+    if (on !== floatOn) { floatOn = on; emit({ev: "float", on: on}); }
+}
+
+function setBig(w, on) {
+    if (on) big[id(w)] = true; else delete big[id(w)];
+    if ((w.maximizeMode === 3) !== on) w.setMaximize(on, on);
+    workspace.raiseWindow(w);
+    embed(w);
+    if (id(w) === curId) { floating(); stage(w); }
+}
+
+function swap() {
+    slots = [slots[1], slots[0]];
+    sel = 1 - sel;
+    hoverSlot = -1;
+    noteCursor();
 }
 
 function layout() {
@@ -83,6 +108,7 @@ function raiseStage() {
 
 function toggleZoom() {
     if (!split || pending() || home || paused) return;
+    if (big[id(slots[sel])]) { setBig(slots[sel], false); return; }
     zoom = !zoom;
     workspace.raiseWindow(slots[sel]);
     embed(slots[sel]);
@@ -94,7 +120,7 @@ function toggleZoom() {
 function noteCursor() { hoverFrom = {x: workspace.cursorPos.x, y: workspace.cursorPos.y}; }
 
 function hover() {
-    if (!split || zoom || home || paused || !slots[1]) return;
+    if (!split || zoom || home || paused || !slots[1] || big[curId] || slots.some(w => w.move || w.resize)) return;
     const p = workspace.cursorPos;
     const i = slots.findIndex(w => { const g = w.frameGeometry; return p.x >= g.x && p.x < g.x + g.width && p.y >= g.y && p.y < g.y + g.height; });
     const entered = i !== hoverSlot;
@@ -114,7 +140,8 @@ function embed(w) {
     if (!saved[k]) saved[k] = {border: w.noBorder, above: w.keepAbove, max: w.maximizeMode, x: g.x, y: g.y, width: g.width, height: g.height};
     if (!w.noBorder) w.noBorder = true;
     w.keepAbove = true;
-    if (w.maximizeMode) w.setMaximize(false, false);
+    if (w.tile) w.tile = null;
+    if (w.maximizeMode && !big[k]) w.setMaximize(false, false);
     const f = frameFor(w);
     let width = f.width, height = f.height;
     if (!w.resizeable) { width = g.width; height = g.height; }
@@ -133,6 +160,7 @@ function restoreAll() {
         if (!s) continue;
         delete saved[id(w)];
         if (w.fullScreen) { w.keepAbove = s.above; continue; }
+        if (big[id(w)]) { delete big[id(w)]; w.setMaximize(false, false); }
         w.noBorder = s.border;
         w.keepAbove = s.above;
         w.frameGeometry = Object.assign({}, w.frameGeometry, {x: s.x, y: s.y, width: s.width, height: s.height});
@@ -148,7 +176,7 @@ function cover(on) {
 }
 
 function stage(w) {
-    emit({ev: "stage", id: id(w), cls: String(w.desktopFileName || w.resourceClass), title: w.caption, full: w.fullScreen});
+    emit({ev: "stage", id: id(w), cls: String(w.desktopFileName || w.resourceClass), title: w.caption, full: w.fullScreen, big: !!big[id(w)]});
 }
 
 function enter(w, force) {
@@ -177,6 +205,7 @@ function enter(w, force) {
     raiseStage();
     noteCursor();
     layout();
+    floating();
     stage(w);
 }
 
@@ -196,6 +225,7 @@ function goHome() {
     paused = false;
     home = true;
     cur = null;
+    floating();
     cover(true);
     const h = homeWindow();
     if (h) {
@@ -232,15 +262,50 @@ function track(w) {
     w.fullScreenChanged.connect(() => {
         if (w.fullScreen) fillScreen(w);
         if (!paused && !home && (id(w) === curId || slotOf(w) >= 0)) { embed(w); if (id(w) === curId) stage(w); } });
-    w.maximizedChanged.connect(() => { if (!paused && saved[id(w)]) embed(w); });
-    w.interactiveMoveResizeFinished.connect(() => { if (!paused && saved[id(w)]) embed(w); });
+    w.maximizedChanged.connect(() => {
+        if (paused || !saved[id(w)]) return;
+        const k = id(w);
+        // Apps that remember being maximized ask for it while opening; that is not the user.
+        const byUser = Date.now() - (bornAt[k] || 0) > 1500 && !home && (k === curId || slotOf(w) >= 0);
+        if (w.maximizeMode === 3 && !big[k] && byUser) {
+            if (k !== curId) workspace.activeWindow = w;
+            setBig(w, true);
+        } else if (w.maximizeMode !== 3 && big[k]) setBig(w, false);
+        else embed(w);
+    });
+    w.interactiveMoveResizeStepped.connect(() => {
+        // Dragging an app over to the other side makes the two trade places.
+        if (paused || home || zoom || !split || pending() || !w.move) return;
+        const i = slotOf(w);
+        if (i < 0) return;
+        const other = half(1 - i), x = workspace.cursorPos.x;
+        if (x >= other.x && x < other.x + other.width) {
+            swap();
+            embed(slots[i]);
+            layout();
+        }
+    });
+    w.interactiveMoveResizeFinished.connect(() => {
+        if (paused || !saved[id(w)]) return;
+        embed(w);
+        later(60, () => { if (!paused && saved[id(w)]) embed(w); });   // after KWin's edge snapping
+    });
     w.minimizedChanged.connect(() => {
-        if (!paused && !home && w.minimized && slotOf(w) >= 0) leaveSlot(slotOf(w));
-        else if (!paused && !home && w.minimized && id(w) === curId) goHome(); });
+        if (paused || home || !w.minimized || (id(w) !== curId && slotOf(w) < 0)) return;
+        goHome();
+        w.minimized = false;    // it waits behind home, like every other app
+    });
+}
+
+function guardHome(h) {
+    // Home is the floor everything stands on; only the "desktop" button puts it away.
+    if (tracked[id(h)]) return;
+    tracked[id(h)] = true;
+    h.minimizedChanged.connect(() => { if (!paused && h.minimized) { h.minimized = false; if (home) goHome(); else raiseStage(); } });
 }
 
 function added(w) {
-    if (isHome(w)) { goHome(); return; }
+    if (isHome(w)) { guardHome(w); goHome(); return; }
     if (!isApp(w)) {
         // Dialogs must stay in front of the app they belong to.
         if (!paused && (w.dialog || w.transient) && w.managed && w.pid > 0 && !w.popupWindow && !w.keepAbove) {
@@ -249,6 +314,7 @@ function added(w) {
         }
         return;
     }
+    bornAt[id(w)] = Date.now();
     track(w);
     if (!paused) { if (!split) embed(w); workspace.activeWindow = w; }
     emit({ev: "list"});
@@ -256,6 +322,9 @@ function added(w) {
 
 function activated(w) {
     if (paused || !w) return;
+    // When an app is closed or minimized KWin brings up the next window (or home) by
+    // itself. removed() and minimizedChanged decide what to show instead.
+    if (!home && cur && id(w) !== curId && (cur.deleted || cur.minimized)) return;
     if (isHome(w)) {
         // A click on the bottom bar: hand focus straight back to the app.
         if (!home && cur) { raiseStage(); workspace.activeWindow = cur; }
@@ -269,6 +338,8 @@ function activated(w) {
 function removed(w) {
     const k = id(w);
     delete saved[k];
+    delete big[k];
+    delete bornAt[k];
     delete tracked[k];
     delete lifted[k];
     if (isHome(w) || !w.normalWindow) return;
@@ -297,8 +368,43 @@ function command(c) {
     } else if (name === "close") {
         const w = find(arg);
         if (w) w.closeWindow();
+    } else if (name === "max") {
+        if (cur && !home && !cur.fullScreen) setBig(cur, !big[curId]);
+    } else if (name === "min") {
+        goHome();
+    } else if (name === "closecur") {
+        if (cur) cur.closeWindow();
+    } else if (name === "swap") {
+        if (split && !pending() && !home) {
+            swap();
+            slots.forEach(embed);
+            layout();
+        }
+    } else if (name === "beside") {
+        // From home: show this app on the left and keep the right side for the next one.
+        const w = find(arg);
+        if (w) {
+            delete big[arg];
+            split = true;
+            zoom = false;
+            sel = 0;
+            slots = [w, null];
+            if (home) {
+                home = false;
+                cover(true);
+            }
+            cur = w;
+            curId = arg;
+            embed(w);
+            raiseStage();
+            layout();
+            stage(w);
+            workspace.activeWindow = w;
+        }
     } else if (name === "split") {
         if (cur && !home && !split && !cur.fullScreen) {
+            delete big[curId];
+            floating();
             split = true;
             zoom = false;
             sel = 0;
@@ -317,6 +423,7 @@ function command(c) {
         toggleZoom();
     } else if (name === "desktop") {
         endSplit();
+        for (const k in big) delete big[k];
         paused = true;
         home = false;
         cur = null;
@@ -343,6 +450,6 @@ workspace.windowAdded.connect(added);
 workspace.windowRemoved.connect(removed);
 workspace.windowActivated.connect(activated);
 workspace.cursorPosChanged.connect(hover);
-for (const w of workspace.windowList()) if (isApp(w)) track(w);
+for (const w of workspace.windowList()) if (isApp(w)) track(w); else if (isHome(w)) guardHome(w);
 if (homeWindow()) goHome();
 pump();

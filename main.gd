@@ -45,6 +45,13 @@ var tex_cache := {}
 const GAP := 12.0
 const BAR := 84.0
 var card: Item
+var ctrl := false            # Ctrl was held for the current press
+var ctrl_next := false
+var recent := []             # window ids, last used first
+var bigs := {}               # windows covering the whole screen
+var choosing := false        # the second app is already picked and on its way
+var want_split := false
+var pill_drag := []          # [window id, start x] while an app name in the bar is dragged
 var split := {}              # last "layout" event while two apps are side by side
 var pair: Array = [null, null]   # stand-in cards behind the two apps
 var picker: Control
@@ -254,6 +261,11 @@ func _input(e: InputEvent) -> void:
 			KEY_PAGEDOWN, KEY_E: switch_tab(1)
 			_: return
 		get_viewport().set_input_as_handled()
+	elif e is InputEventMouseButton and not e.pressed and e.button_index == MOUSE_BUTTON_LEFT and pill_drag.size():
+		var dx: float = e.position.x - pill_drag[1]
+		if not split.is_empty() and absf(dx) > 70 and (dx > 0) == (split.ids.find(pill_drag[0]) == 0):
+			cmd("swap")
+		pill_drag = []
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_XBUTTON1:
 		back()
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and not overlay and hint_at(e.position).is_valid():
@@ -644,6 +656,9 @@ func fill_tasks() -> void:
 func switch_to(id: String) -> void:
 	for w in windows:
 		if w.id == id:
+			if ctrl:
+				open_beside(w.app, w.title, id)
+				return
 			open_stage(w.app, w.title, id)
 			stage_id = id
 			await get_tree().create_timer(0.24).timeout
@@ -1040,6 +1055,9 @@ func launch(a: Dictionary, again := false) -> void:
 		# Already open: go back to it instead of starting a second copy.
 		switch_to(open_ids[0])
 		return
+	if ctrl:
+		open_beside(a, a.name, "")
+		return
 	open_stage(a, a.name)
 	var n := stage_n
 	if a.kind == "steam":
@@ -1094,6 +1112,13 @@ func on_shell(e: Dictionary) -> void:
 				card_rect(stage_rect())
 			stage_id = e.id
 			stage_title = e.title
+			recent.erase(e.id)
+			recent.push_front(e.id)
+			bigs[e.id] = e.big
+			if want_split:
+				want_split = false
+				if split.is_empty():
+					cmd("split")
 			card.sub = ""
 			card.queue_redraw()
 			sync_split()
@@ -1187,6 +1212,7 @@ func slot_rect(i: int) -> Rect2:
 	return arr_rect(split.full if split.zoom and split.sel == i else split.rects[i])
 
 func drop_pair() -> void:
+	choosing = false
 	for i in 2:
 		if pair[i]:
 			pair[i].queue_free()
@@ -1216,10 +1242,11 @@ func sync_split(was := {}) -> void:
 		place(pair[i], arr_rect(split.rects[i]))
 	if split.pending:
 		mark.visible = false
-		if not picker:
+		if not picker and not choosing:
 			open_picker()
 		return
 	close_picker()
+	choosing = false
 	var to := slot_rect(int(split.sel))
 	if mark_tween:
 		mark_tween.kill()
@@ -1284,6 +1311,9 @@ func pick(it: Item, a: Dictionary, title: String, id: String) -> void:
 	var c: Item = pair[1]
 	var tw := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	fly(tw, c, from, arr_rect(split.rects[1]), 0.24)
+	bring_second(c, a, id)
+
+func bring_second(c: Item, a: Dictionary, id: String) -> void:
 	stage_n += 1
 	var n := stage_n
 	if id != "":
@@ -1301,6 +1331,60 @@ func pick(it: Item, a: Dictionary, title: String, id: String) -> void:
 	await get_tree().create_timer(60.0 if a.kind == "steam" else 15.0).timeout
 	if n == stage_n and not split.is_empty() and split.pending:
 		cmd("unsplit")
+
+func open_beside(a: Dictionary, title: String, id: String) -> void:
+	# From home: the app used last goes left, the pressed tile grows into the right half.
+	ctrl = false
+	var left := {}
+	for r in recent + windows.map(func(w): return w.id):
+		for w in windows:
+			if left.is_empty() and w.id == r and r != id:
+				left = w
+	if left.is_empty():
+		# Nothing to pair with yet: open it, then offer the choice for the other side.
+		want_split = true
+		if id != "":
+			switch_to(id)
+		else:
+			launch(a)
+		return
+	var f := get_viewport().gui_get_focus_owner()
+	var from := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
+	if f is Item and f.kind in ["tile", "cell", "task"]:
+		from = f.get_global_rect()
+	var old: Control = pages[page]
+	drop_pair()
+	split = {}
+	stage_id = ""
+	set_card(left.app, left.title)
+	card.visible = false
+	go("stage")
+	fill_dock()
+	mark.visible = false
+	choosing = true
+	var full := stage_rect()
+	var w := (full.size.x - 16) / 2
+	pair[0] = make_card(left.app, left.title)
+	pair[1] = make_card(a, title)
+	place(pair[0], Rect2(full.position, Vector2(w, full.size.y)))
+	pair[0].modulate.a = 0
+	dock.modulate.a = 0
+	old.visible = true
+	old.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	fly(stage_tween, pair[1], from, Rect2(full.position + Vector2(w + 16, 0), Vector2(w, full.size.y)), 0.24)
+	stage_tween.tween_property(pair[0], "modulate:a", 1.0, 0.2)
+	stage_tween.tween_property(old, "modulate:a", 0.0, 0.18)
+	stage_tween.tween_property(dock, "modulate:a", 1.0, 0.24)
+	var second: Item = pair[1]
+	await get_tree().create_timer(0.26).timeout
+	old.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+	old.modulate.a = 1
+	if page != "stage":
+		return
+	old.visible = false
+	cmd("beside:" + left.id)
+	bring_second(second, a, id)
 
 func open_stage(a: Dictionary, title: String, id := "") -> void:
 	# The pressed tile grows into the place where the app will appear.
@@ -1347,9 +1431,10 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 func leave_stage() -> void:
 	# Each app on stage shrinks back into its tile.
 	stage_n += 1
+	want_split = false
 	var leaving := []        # [card, rect]
 	if split.is_empty() or split.pending:
-		leaving.append([card, stage_rect()])
+		leaving.append([card, Rect2(Vector2.ZERO, size) if bigs.get(stage_id, false) else stage_rect()])
 		card.visible = true
 		for i in 2:
 			if pair[i]:
@@ -1413,13 +1498,27 @@ func fill_dock() -> void:
 		else: cmd("home"))
 	x += 190
 	var two := not split.is_empty()
-	var right := size.x - (640 if two else 440)
-	for w in windows:
+	var right := size.x - (640 if two else 514)
+	var order := windows
+	if two:
+		# The pair comes first, left app on the left.
+		order = windows.filter(func(w): return w.id in split.ids)
+		order.sort_custom(func(p, q): return split.ids.find(p.id) < split.ids.find(q.id))
+		order += windows.filter(func(w): return not w.id in split.ids)
+	for w in order:
 		var on: bool = w.id == stage_id or (two and w.id in split.ids)
 		var wide := minf(300, (130 if two else 92) + Item.BOLD.get_string_size(w.app.get("name", w.title), 0, -1, 24).x) if on else 68.0
 		if x + wide > right:
 			break
-		var i: Item = add.call(x, w.app.get("name", w.title) if on else "", "", wide, func(): if w.id != stage_id: cmd("activate:" + w.id))
+		var i: Item = add.call(x, w.app.get("name", w.title) if on else "", "", wide, func():
+			if on and two:
+				pill_drag = [w.id, get_viewport().get_mouse_position().x]
+			if w.id == stage_id:
+				return
+			if ctrl and not two and stage_id != "":
+				choosing = true
+				cmd("split")
+			cmd("activate:" + w.id))
 		i.selected = w.id == stage_id
 		i.running = on
 		i.closable = on and two
@@ -1431,7 +1530,8 @@ func fill_dock() -> void:
 	if two:
 		add.call(size.x - 340, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
 	elif stage_id != "":
-		add.call(size.x - 420, "2つ並べる", "split", 210.0, func(): cmd("split"))
+		add.call(size.x - 494, "2つ並べる", "split", 210.0, func(): cmd("split"))
+		add.call(size.x - 274, "", "max", 68.0, func(): cmd("max"))
 		add.call(size.x - 200, "", "close", 68.0, func(): cmd("close:" + stage_id))
 	dock.queue_redraw()
 
@@ -1647,6 +1747,10 @@ func draw_hints() -> void:
 	var f := get_viewport().gui_get_focus_owner()
 	if f is Item and f.data.has("id"):
 		h.append(["X", "メニュー", options])
+		if windows.size() and not pad:
+			h.append(["Ctrl + Enter", "並べて開く", func():
+				ctrl_next = true
+				act("ui_accept")])
 	if page == "apps":
 		h.append(["LR" if pad else "Q / E", "種類を切りかえ", switch_tab.bind(1)])
 	var x := size.x - MARGIN
