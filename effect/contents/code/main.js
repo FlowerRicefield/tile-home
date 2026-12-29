@@ -150,7 +150,7 @@ function changed(w, old) {
     if (!w.visible || !isApp(w) || w.move || w.resize || w.fullScreen || w.thOut || Date.now() - w.thSince < 500) return;
     const now = w.geometry;
     const jump = Math.abs(now.width - old.width) + Math.abs(now.height - old.height) + Math.abs(now.x - old.x) + Math.abs(now.y - old.y);
-    if (jump < 60) return;            // clients rounding their size
+    if (jump < 60 || homeWindow()?.caption.indexOf(" |") > 0) return;     // clients rounding their size, or the user dragging
     clear(w, ["thMove", "thFade", "thIn"]);
     w.thFade = animate({window: w, duration: animationTime(MOVE), animations: [
         {type: Effect.CrossFadePrevious, from: 0.0, to: 1.0, curve: QEasingCurve.OutCubic}]});

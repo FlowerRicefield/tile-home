@@ -52,6 +52,13 @@
 - 位置はTile Homeのウィンドウ名で渡す: `Tile Home >x,y,w,h,ms`（開くとき: カードの今の位置と残り時間）、`Tile Home <…`（戻り先のタイル）。値は画面に対する割合。
 - 新しいアプリは、枠の大きさで描き直すまで（最長0.6秒）見せない。
 
+## 幅の調整・トレイ・共有
+
+- 2画面の境目のつまみは `osd.qml`（最前面でないと、アプリの見えない縁にマウスを取られる）。`ratio:値,終了` を `shell.js` に送る。ダブルクリックで半分、`Super+Shift+←/→` で5%ずつ。
+- `backend/tray.py` + `tray.qml`: トレイ（StatusNotifierItem）とそのメニュー（dbusmenu）。`Super+T` か時計の左の矢印。
+- 「開いているアプリ」の2つ目のタブは、画面のないアプリ（`tray.background`。systemdのユニットとトレイから判定）。
+- ファイルと写真の「共有」（`R` / R3）はKDE Connect。未登録のスマホはその場で登録できる。
+
 ## Superキー
 
 - 起動中だけKDEのSuper系ショートカットを外し、Tile Homeのものを割り当てる（`backend/supers.py`、動作は `backend/super.js`）。一覧は「設定 → キーボード」。

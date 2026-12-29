@@ -52,6 +52,10 @@ Item {
             cards.insert(0, {nid: e.id, app: e.app, title: e.title, body: e.body, pic: e.pic, urgent: e.urgent,
                              acts: JSON.stringify(e.actions), age: 0, leaving: false});
             while (cards.count > 3) cards.remove(3);
+        } else if (e.t === "line") {
+            line = e.on;
+            if (e.on) { gapL = e.rects[0][0] + e.rects[0][2]; gapR = e.rects[1][0]; gapY = e.rects[0][1]; gapH = e.rects[0][3]; whole = [e.rects[0][0], e.rects[1][0] + e.rects[1][2]]; }
+            else held = false;
         } else if (e.t === "clear") {
             cards.clear();
         } else if (e.t === "gone") {
@@ -135,6 +139,59 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // --- the line between two apps. It has to be here, on top: many apps have an invisible
+    // resize border around their window that would catch the mouse in the gap.
+    property bool line: false
+    property bool held: false
+    property real gapL: 0
+    property real gapR: 0
+    property real gapY: 0
+    property real gapH: 0
+    property var whole: [0, 1]
+    property real wish: 0.5
+    KWin.DBusCall {
+        id: tell
+        service: "org.tilehome.Shell"; path: "/Shell"; dbusInterface: "org.tilehome.Shell"; method: "Send"
+    }
+    function divide(end) { tell.arguments = ["ratio:" + wish.toFixed(4) + (end ? ",1" : ",0")]; tell.call(); }
+    function aim() {
+        const gap = gapR - gapL, x = (KWin.Workspace.cursorPos.x - area.x) / k;
+        wish = Math.max(0.2, Math.min(0.8, (x - whole[0] - gap / 2) / (whole[1] - whole[0] - gap)));
+        for (const s of [1 / 3, 0.5, 2 / 3]) if (Math.abs(wish - s) < 0.012) wish = s;
+    }
+    Timer { id: pace; interval: 30; onTriggered: if (root.held) root.divide(false) }
+    Instantiator {
+        active: root.line
+        delegate: Window {
+            visible: true
+            flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+            color: "transparent"
+            x: root.area.x + root.gapL * root.k
+            y: root.area.y + root.gapY * root.k
+            width: Math.max(8, (root.gapR - root.gapL) * root.k)
+            height: root.gapH * root.k
+            Rectangle {
+                anchors.centerIn: parent
+                width: 6 * root.k
+                height: (root.held || grip.containsMouse ? 130 : 90) * root.k
+                radius: width / 2
+                color: root.held || grip.containsMouse ? root.accent : root.sub
+                Behavior on height { NumberAnimation { duration: 120 } }
+            }
+            MouseArea {
+                id: grip
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                cursorShape: Qt.SplitHCursor
+                onPressed: root.held = true
+                onPositionChanged: if (root.held) { root.aim(); if (!pace.running) pace.start(); }
+                onReleased: if (root.held) { root.held = false; root.aim(); root.divide(true); }
+                onDoubleClicked: { root.held = false; root.wish = 0.5; root.divide(true); }
             }
         }
     }

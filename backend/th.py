@@ -5,6 +5,7 @@ Every command prints one JSON document to stdout.
 """
 import configparser
 import glob
+import html
 import gzip
 import hashlib
 import json
@@ -37,6 +38,10 @@ def run(cmd, timeout=5):
         return r.stdout.strip()
     except Exception:
         return ""
+
+
+def html_text(s):
+    return html.unescape(re.sub(r"<[a-zA-Z/][^>]*>", "", s)).strip()
 
 
 def spawn(cmd, cwd=None):
@@ -840,6 +845,22 @@ def main():
         out({"app": files.default_app(a[1])})
     elif c == "quick":
         out(quick())
+    elif c in ("background", "stop-app", "tray-press", "phones", "share", "pair", "pair-code"):
+        import tray
+        if c == "background":
+            out({"items": tray.background(wm.list_windows())})
+        elif c == "stop-app":
+            out({"ok": tray.stop(a[1], wm.list_windows())})
+        elif c == "tray-press":
+            out({"ok": tray.press(tray.connect(), a[1])})
+        elif c == "phones":
+            out(tray.phones())
+        elif c == "share":
+            out(tray.share(a[1], a[2:]))
+        elif c == "pair":
+            out(tray.pair(a[1]))
+        else:
+            out(tray.pair_code(a[1]))
     else:
         out({"error": "unknown command " + c})
 

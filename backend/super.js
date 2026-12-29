@@ -12,6 +12,8 @@ add("Settings", "設定", "page:settings");
 add("Pair", "2つ並べる / やめる", "pair");
 add("Left", "左に並べる", "side:0");
 add("Right", "右に並べる", "side:1");
+add("Narrow", "境目を左へ", "nudge:-1");
+add("Wide", "境目を右へ", "nudge:1");
 add("Max", "最大化 / 戻す", "max");
 add("Down", "小さくする / ホーム", "down");
 for (let n = 1; n <= 9; n++) add("Tile" + n, n + "番目のタイル", "tile:" + n);

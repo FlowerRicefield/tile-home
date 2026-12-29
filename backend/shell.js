@@ -8,6 +8,8 @@ let paused = false;  // the plain KDE desktop is showing
 let cur = null, curId = "", prevId = "", curSince = 0;
 // Two apps side by side. slots[1] is null while the user is still choosing.
 const SPLIT_GAP = 16;
+let ratio = 0.5;      // share of the left app
+let dividing = false; // the line between the two is being dragged
 let split = false, zoom = false, sel = 0, slots = [null, null];
 const big = {};      // apps the user maximized: they cover the whole screen, bar included
 const bornAt = {};
@@ -46,7 +48,7 @@ function pending() { return split && (!slots[0] || !slots[1]); }
 function half(i) {
     const f = frame(), gap = Math.round(SPLIT_GAP * scale()), total = f.width - gap;
     const min = slots.map(w => w && !w.deleted ? w.minSize.width : 0);
-    let left = Math.max(Math.round(total / 2), min[0]);       // even, unless an app needs more
+    let left = Math.max(Math.round(total * ratio), min[0]);   // unless an app needs more
     if (total - left < min[1]) left = Math.max(min[0], total - min[1]);
     return i === 0 ? {x: f.x, y: f.y, width: left, height: f.height}
                    : {x: f.x + left + gap, y: f.y, width: total - left, height: f.height};
@@ -70,11 +72,13 @@ function setBig(w, on) {
     workspace.raiseWindow(w);
     embed(w);
     if (id(w) === curId) { floating(); stage(w); }
+    if (split) layout();
 }
 
 function swap() {
     slots = [slots[1], slots[0]];
     sel = 1 - sel;
+    ratio = 1 - ratio;            // each app keeps its width
     hoverSlot = -1;
     noteCursor();
 }
@@ -83,7 +87,8 @@ function layout() {
     if (!split) { emit({ev: "layout", ids: []}); return; }
     const g = screen(), k = scale();
     const c = r => [(r.x - g.x) / k, (r.y - g.y) / k, r.width / k, r.height / k];
-    emit({ev: "layout", ids: slots.map(w => w ? id(w) : ""), sel: sel, zoom: zoom, pending: pending(),
+    emit({ev: "layout", ids: slots.map(w => w ? id(w) : ""), sel: sel, zoom: zoom, pending: pending(), dividing: dividing,
+          line: !home && !paused && !zoom && !pending() && !slots.some(w => w.fullScreen || big[id(w)]),
           cls: slots.map(w => w ? String(w.desktopFileName || w.resourceClass) : ""),
           titles: slots.map(w => w ? w.caption : ""), rects: [c(half(0)), c(half(1))], full: c(frame())});
 }
@@ -91,6 +96,8 @@ function layout() {
 function endSplit() {
     if (!split) return;
     split = false;
+    dividing = false;
+    ratio = 0.5;
     zoom = false;
     sel = 0;
     slots = [null, null];
@@ -147,7 +154,7 @@ function toggleZoom() {
 function noteCursor() { hoverFrom = {x: workspace.cursorPos.x, y: workspace.cursorPos.y}; }
 
 function hover() {
-    if (!split || zoom || home || paused || pending() || big[curId] || slots.some(w => w.move || w.resize)) return;
+    if (!split || dividing || zoom || home || paused || pending() || big[curId] || slots.some(w => w.move || w.resize)) return;
     const p = workspace.cursorPos;
     const i = slots.findIndex(w => { const g = w.frameGeometry; return p.x >= g.x && p.x < g.x + g.width && p.y >= g.y && p.y < g.y + g.height; });
     const entered = i !== hoverSlot;
@@ -155,9 +162,9 @@ function hover() {
     if (i < 0 || i === sel) return;
     // After Alt+Tab a nudge of the mouse must not undo the choice.
     if (!entered && Math.abs(p.x - hoverFrom.x) + Math.abs(p.y - hoverFrom.y) < 60) return;
-    // Leave dialogs, open menus and full-screen video alone.
+    // Leave dialogs, open menus and full-screen video alone (our own overlays have no class).
     if (slotOf(workspace.activeWindow) < 0 || slots.some(w => w.fullScreen)) return;
-    if (workspace.stackingOrder.some(w => w.popupWindow && !w.deleted)) return;
+    if (workspace.stackingOrder.some(w => w.popupWindow && !w.deleted && String(w.resourceClass) !== "")) return;
     workspace.activeWindow = slots[i];
 }
 
@@ -289,7 +296,7 @@ function track(w) {
     w.fullScreenChanged.connect(() => {
         if (paused) { if (w.active) front(w); return; }
         if (w.fullScreen) fillScreen(w);
-        if (!paused && !home && (id(w) === curId || slotOf(w) >= 0)) { embed(w); if (id(w) === curId) stage(w); } });
+        if (!paused && !home && (id(w) === curId || slotOf(w) >= 0)) { embed(w); if (id(w) === curId) stage(w); if (split) layout(); } });
     w.maximizedChanged.connect(() => {
         if (paused || !saved[id(w)]) return;
         const k = id(w);
@@ -421,6 +428,13 @@ function rim() {
     emit({ev: "rim", x: x, y: y});
 }
 
+function setRatio(r) {
+    if (!split || pending() || zoom || home || !(r > 0 && r < 1)) return;
+    ratio = Math.max(0.2, Math.min(0.8, r));
+    slots.forEach(w => embed(w));
+    layout();
+}
+
 let closedAt = 0;
 function command(c) {
     const i = c.indexOf(":"), name = i < 0 ? c : c.slice(0, i), arg = i < 0 ? "" : c.slice(i + 1);
@@ -451,6 +465,12 @@ function command(c) {
         if (cur && !home && !cur.fullScreen && big[curId]) setBig(cur, false); else goHome();
     } else if (name === "pair") {
         if (!home) command(split ? "unsplit" : "split");
+    } else if (name === "ratio") {
+        const [value, end] = arg.split(",");
+        dividing = end !== "1";
+        setRatio(Number(value));
+    } else if (name === "nudge") {
+        setRatio(Math.round((ratio + Number(arg) * 0.05) * 20) / 20);
     } else if (name === "side") {
         const side = Number(arg);
         if (!cur || home || cur.fullScreen) return;

@@ -32,6 +32,15 @@ func _init(main, is_photos: bool, page: Control) -> void:
 	tab_box.position = Vector2(m.MARGIN, 150)
 	tab_box.add_theme_constant_override("separation", 8)
 	root.add_child(tab_box)
+	var send := Item.new(m, "tab", "共有")
+	send.icon = "share"
+	send.focus_mode = Control.FOCUS_NONE
+	send.size = Vector2(150, 56)
+	send.pressed.connect(share_current)
+	root.add_child(send)
+	var place := func(): send.position = Vector2(root.size.x - m.MARGIN - 150, 150)
+	root.resized.connect(place)
+	place.call()
 	scroll = m.make_scroll(root, m.MARGIN - 24, 222, m.MARGIN - 40, 78)
 	grid = GridContainer.new()
 	grid.columns = 5 if photos else 6
@@ -76,7 +85,7 @@ func set_tabs(list: Array) -> void:
 		t.focus_mode = Control.FOCUS_NONE
 		t.custom_minimum_size = Vector2(minf(320, Item.BOLD.get_string_size(tabs[i].name, 0, -1, 24).x + 56), 56)
 		width += t.custom_minimum_size.x + 8
-		if width > root.size.x - 2 * m.MARGIN:
+		if width > root.size.x - 2 * m.MARGIN - 170:
 			t.free()
 			tabs = tabs.slice(0, i)
 			break
@@ -247,6 +256,7 @@ func toggle_order() -> void:
 func menu(e: Dictionary) -> void:
 	var b := []
 	if e.kind != "folder":
+		b.append(["スマホに送る", share.bind(e), false])
 		b.append(["アプリで開く", func(): m.open_file(e), false])
 	if photos:
 		b.append(["入っているフォルダーを見る", func(): m.lib.files.reveal(e.id), false])
@@ -260,6 +270,71 @@ func menu(e: Dictionary) -> void:
 	b.append(["ごみ箱に入れる", func(): m.dialog("「%s」をごみ箱に入れますか？" % short(e.name), [["やめる", Callable(), false], ["ごみ箱に入れる", func(): work(["trash", e.id], beside(e)), true]]), true])
 	b.append(["閉じる", Callable(), false])
 	m.dialog(e.name, b)
+
+# --- sending to a phone (KDE Connect)
+
+func share_current() -> void:
+	var f = m.get_viewport().gui_get_focus_owner()
+	if m.overlay:
+		share(entries[view_at])
+	elif f is Item and f.kind == "file":
+		share(f.data)
+	else:
+		m.toast("送るファイルを選んでください")
+
+func share(e: Dictionary) -> void:
+	if e.kind == "folder":
+		m.toast("フォルダーは送れません。中のファイルを選んでください")
+		return
+	m.dialog("スマホを探しています…", [["やめる", Callable(), false]])
+	var o = m.overlay
+	m.api(["phones"], func(d):
+		if m.overlay != o:
+			return              # given up meanwhile
+		m.close_overlay()
+		choose_phone(e, d.get("devices", [])))
+
+func choose_phone(e: Dictionary, list: Array) -> void:
+	var b := []
+	for p in list:
+		if p.paired and p.share:
+			b.append(["%s に送る" % short(p.name), send.bind(e, p), false])
+	var ready := b.size()
+	for p in list:
+		if not p.paired:
+			b.append(["%s を登録する" % short(p.name), pair.bind(e, p), false])
+	if not ready:
+		b.append(["もう一度探す", share.bind(e), false])
+	b.append(["やめる", Callable(), false])
+	if ready:
+		m.dialog("「%s」を送る" % short(e.name), b)
+	elif list.size():
+		m.dialog("登録するスマホを選んでください", b)
+	else:
+		m.dialog("スマホが見つかりません", b)
+		m.toast("スマホでKDE Connectを開き、同じWi-Fiにつないでください")
+
+func send(e: Dictionary, p: Dictionary) -> void:
+	m.toast("%s に送っています…" % p.name)
+	m.api(["share", p.id, e.id], func(d):
+		m.toast("%s へ送信しました。スマホの通知を確認してください" % p.name if d.get("ok", false) else "送れませんでした。スマホの接続を確かめてください"))
+
+func pair(e: Dictionary, p: Dictionary) -> void:
+	m.dialog("スマホの画面で許可してください", [["やめる", Callable(), false]])
+	var o = m.overlay
+	m.api(["pair", p.id], func(d):
+		if m.overlay == o:
+			m.close_overlay()
+			if d.get("ok", false):
+				p.paired = true
+				p.share = true
+				choose_phone(e, [p])
+			else:
+				m.toast("登録できませんでした"))
+	await m.get_tree().create_timer(1.2).timeout
+	m.api(["pair-code", p.id], func(d):
+		if m.overlay == o and d.get("code", "") != "":
+			m.overlay.get_meta("label").text = "スマホで許可（番号 %s）" % d.code)
 
 func page_menu() -> void:
 	# For an empty folder, where there is nothing to open a menu on.

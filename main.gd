@@ -8,8 +8,8 @@ const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネッ�
 const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
 const KEYS := [["Super", "ホーム（もう一度で開いているアプリ）"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
-	["Super + E", "ファイル"], ["Super + P", "写真"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + Q", "アプリを閉じる"],
-	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
+	["Super + E", "ファイル"], ["Super + P", "写真"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
+	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
 	["Alt + W", "ホームに戻る"], ["Alt + Q", "使っているアプリを終了"], ["Alt + Tab", "アプリの切り替え（そのままQで終了）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
 const TILE := 360.0
 const MARGIN := 120.0
@@ -79,6 +79,10 @@ var pending := {}
 var quiet := true
 var pad_side := ""          # "<" or ">": the hand that should feel the current move
 var idle_n := 0
+var dividing := false
+var tasks_tab := 0           # 0: apps with a window, 1: apps without one
+var task_tabs: Array[Item] = []
+var behind := []             # apps running without a window
 var stage_full := false
 var pad_push := false       # the move comes from a button (d-pad, LB/RB), not the stick
 var cursor_on := false       # the pad is driving the mouse pointer (backend/pad.py)
@@ -91,6 +95,7 @@ var thumb_jobs := 0
 var came_from := ""          # page to return to when a file's app is closed
 var toast_box: Control
 var quick_hit := Rect2()
+var tray_hit := Rect2()
 var hint_hits := []
 var subs := []                # open detail pages: [title, builder]
 var windows := []             # open windows, each with its matching app
@@ -275,6 +280,7 @@ func _input(e: InputEvent) -> void:
 			no: back()
 			JOY_BUTTON_X, JOY_BUTTON_START: options()
 			JOY_BUTTON_Y: sort_files()
+			JOY_BUTTON_RIGHT_STICK: share()
 			JOY_BUTTON_LEFT_SHOULDER: switch_tab(-1)
 			JOY_BUTTON_RIGHT_SHOULDER: switch_tab(1)
 	elif e is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit:
@@ -288,6 +294,7 @@ func _input(e: InputEvent) -> void:
 			KEY_MENU, KEY_X: options()
 			KEY_HOME: go("home")
 			KEY_S when e.get_modifiers_mask() == 0: sort_files()
+			KEY_R when e.get_modifiers_mask() == 0: share()
 			KEY_PAGEUP, KEY_Q: switch_tab(-1)
 			KEY_PAGEDOWN, KEY_E: switch_tab(1)
 			_: return
@@ -308,6 +315,10 @@ func _input(e: InputEvent) -> void:
 			tiles[clampi(i, 0, tiles.size() - 1)].grab_focus()
 			get_viewport().set_input_as_handled()
 
+func share() -> void:
+	if lib.has(page) and (not overlay or overlay.name == "Viewer"):
+		lib[page].share_current()
+
 func sort_files() -> void:
 	if page == "files" and not overlay:
 		lib.files.toggle_order()
@@ -315,6 +326,8 @@ func sort_files() -> void:
 func hint_at(p: Vector2) -> Callable:
 	if top.visible and quick_hit.has_point(p):
 		return cmd.bind("quick")
+	if top.visible and tray_hit.has_point(p):
+		return cmd.bind("tray")
 	if not hints.visible:
 		return Callable()
 	for h in hint_hits:
@@ -481,6 +494,8 @@ func go(p: String) -> void:
 		cats[cat].grab_focus()
 	elif p == "tasks":
 		get_viewport().gui_release_focus()
+		tasks_tab = 0
+		load_behind()
 		fill_tasks()
 		refresh_windows()
 	elif lib.has(p):
@@ -626,7 +641,15 @@ func fill_grid() -> void:
 # ------------------------------------------------------------ open windows
 
 func build_tasks() -> void:
-	tasks_scroll = make_scroll(pages.tasks, MARGIN - 24, 150, MARGIN - 40, 100)
+	for i in 2:
+		var t := Item.new(self, "tab", "")
+		t.focus_mode = FOCUS_NONE
+		t.position = Vector2(MARGIN + i * 318, 150)
+		t.size = Vector2(310, 56)
+		t.pressed.connect(show_tasks.bind(i))
+		pages.tasks.add_child(t)
+		task_tabs.append(t)
+	tasks_scroll = make_scroll(pages.tasks, MARGIN - 24, 222, MARGIN - 40, 100)
 	tasks = GridContainer.new()
 	tasks.columns = 3
 	tasks.add_theme_constant_override("h_separation", 30)
@@ -707,7 +730,48 @@ func open_tile(i: int) -> void:
 func windows_of(app_id: String) -> Array:
 	return windows.filter(func(w): return w.app.get("id", "") == app_id).map(func(w): return w.id)
 
+func show_tasks(i: int) -> void:
+	tasks_tab = i
+	sound("move")
+	fill_tasks()
+	load_behind()
+
+func load_behind() -> void:
+	api(["background"], func(d):
+		var now: Array = d.get("items", [])
+		if JSON.stringify(now) == JSON.stringify(behind):
+			return
+		behind = now
+		if page == "tasks" and not overlay:
+			fill_tasks())
+
+func behind_open(b: Dictionary) -> void:
+	# Ask the tray icon first: that shows the running app instead of starting it again.
+	if b.tray != "":
+		api(["tray-press", b.tray])
+		await get_tree().create_timer(1.5).timeout
+		if page != "tasks":
+			return
+	if by_id.has(b.appid):
+		launch(by_id[b.appid])
+	else:
+		cmd("tray")
+
+func behind_stop(b: Dictionary) -> void:
+	dialog("「%s」を終了しますか？" % b.name, [["やめる", Callable(), false], ["終了する", func():
+		sound("back")
+		api(["stop-app", b.id], func(_d): load_behind()), true]])
+
 func fill_tasks() -> void:
+	var titles := ["画面に出ている  %d" % windows.size(), "裏で動いている  %d" % behind.size()]
+	for i in 2:
+		task_tabs[i].title = titles[i]
+		task_tabs[i].selected = i == tasks_tab
+		task_tabs[i].queue_redraw()
+	tasks_empty.text = "裏で動いているアプリはありません" if tasks_tab else "開いているアプリはありません"
+	if tasks_tab:
+		fill_behind()
+		return
 	var f := get_viewport().gui_get_focus_owner()
 	var at := f.get_index() if f is Item and f.kind == "task" else 0
 	var keep: String = f.data.id if f is Item and f.kind == "task" else task_focus
@@ -730,6 +794,34 @@ func fill_tasks() -> void:
 			target = it
 	if not target and tasks.get_child_count():
 		target = tasks.get_child(mini(at, tasks.get_child_count() - 1))
+	if target:
+		quiet = true
+		target.grab_focus()
+	hints.queue_redraw()
+
+func fill_behind() -> void:
+	var f := get_viewport().gui_get_focus_owner()
+	var keep: String = f.data.id if f is Item and f.kind == "task" else ""
+	clear(tasks)
+	tasks_empty.visible = behind.is_empty()
+	var target: Item
+	for b in behind:
+		var it := Item.new(self, "task", b.name)
+		var mb := int(b.memory / 1048576.0)
+		it.sub = ("タスクトレイに常駐" if b.tray != "" else "画面なしで動作中") + ("・メモリ %d MB" % mb if mb else "")
+		it.data = {id = b.id, app = {id = b.appid, name = b.name, icon = b.icon, kind = "app"}}
+		it.custom_minimum_size = Vector2(540, 200)
+		it.mouse_filter = MOUSE_FILTER_PASS
+		it.pressed.connect(behind_open.bind(b))
+		it.closed.connect(behind_stop.bind(b))
+		it.options.connect(func(): dialog(b.name, [["開く", behind_open.bind(b), false], ["終了する", behind_stop.bind(b), true], ["閉じる", Callable(), false]]))
+		tasks.add_child(it)
+		if b.icon != "":
+			icon_queue.append([it, it.data.app])
+		if b.id == keep:
+			target = it
+	if not target and tasks.get_child_count():
+		target = tasks.get_child(0)
 	if target:
 		quiet = true
 		target.grab_focus()
@@ -768,6 +860,9 @@ func switch_tab(d: int) -> void:
 func turn_tab(d: int) -> void:
 	if lib.has(page) and not overlay:
 		lib[page].switch_tab(d)
+		return
+	if page == "tasks" and not overlay:
+		show_tasks(1 - tasks_tab)
 		return
 	if page != "apps" or overlay:
 		return
@@ -1247,6 +1342,15 @@ func on_shell(e: Dictionary) -> void:
 		"layout":
 			var was := split
 			split = e if e.ids.size() else {}
+			if bool(e.get("dividing", false)) != dividing:
+				# The line between two apps (osd.qml) is being dragged: the effect must not animate each step.
+				dividing = not dividing
+				if dividing:
+					DisplayServer.window_set_title("Tile Home |")
+				else:
+					get_tree().create_timer(0.3).timeout.connect(func():
+						if page == "stage" and not dividing:
+							tell("<", home_rect(tile_of(stage_app)), FLY))
 			if page == "stage":
 				sync_split(was)
 				fill_dock()
@@ -1312,7 +1416,7 @@ func build_stage() -> void:
 		var w := Item.BOLD.get_string_size(clock, 0, -1, 30).x
 		say(dock, Item.BOLD, clock, Vector2(size.x - 32 - w, size.y - 31), 30, col.text)
 		if not split.is_empty() and not split.pending:
-			say(dock, Item.REG, "Super+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 668, size.y - 34), 20, col.sub))
+			say(dock, Item.REG, "Super+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 742, size.y - 34), 20, col.sub))
 	pages.stage.add_child(dock)
 	mark = Control.new()
 	mark.set_anchors_preset(PRESET_FULL_RECT)
@@ -1373,7 +1477,7 @@ func idle_rate() -> void:
 	idle_n += 1
 	var n := idle_n
 	await get_tree().create_timer(0.5).timeout
-	if n == idle_n and not active:
+	if n == idle_n and not active and not dividing:
 		OS.low_processor_usage_mode_sleep_usec = 30000 if page == "stage" and not stage_full else 100000
 
 func fly(tw: Tween, c: Item, from: Rect2, to: Rect2, time: float) -> void:
@@ -1436,7 +1540,7 @@ func sync_split(was := {}) -> void:
 	var to := slot_rect(int(split.sel))
 	if mark_tween:
 		mark_tween.kill()
-	if mark.visible and not was.is_empty():
+	if mark.visible and not was.is_empty() and not dividing:
 		# Keep pace with the window, which grows or shrinks over the same time.
 		var from := mark_rect
 		var zooming: bool = was.zoom != split.zoom
@@ -1700,7 +1804,7 @@ func fill_dock() -> void:
 		else: cmd("home"))
 	x += 190
 	var two := not split.is_empty()
-	var right := size.x - (718 if two else 592)
+	var right := size.x - (792 if two else 666)
 	var order := windows
 	if two:
 		# The pair comes first, left app on the left.
@@ -1731,12 +1835,13 @@ func fill_dock() -> void:
 			set_icon(i, w.app)
 		x += wide + 10
 	if two:
-		add.call(size.x - 418, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
+		add.call(size.x - 492, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
 	elif stage_id != "":
-		add.call(size.x - 572, "2つ並べる", "split", 210.0, func(): cmd("split"))
-		add.call(size.x - 352, "", "max", 68.0, func(): cmd("max"))
-		add.call(size.x - 278, "", "close", 68.0, func(): cmd("close:" + stage_id))
-	add.call(size.x - 200, "", "mute" if stat.get("muted", false) else "sound", 68.0, func(): cmd("quick"))
+		add.call(size.x - 646, "2つ並べる", "split", 210.0, func(): cmd("split"))
+		add.call(size.x - 426, "", "max", 68.0, func(): cmd("max"))
+		add.call(size.x - 352, "", "close", 68.0, func(): cmd("close:" + stage_id))
+	add.call(size.x - 200, "", "tray", 68.0, func(): cmd("tray"))
+	add.call(size.x - 274, "", "mute" if stat.get("muted", false) else "sound", 68.0, func(): cmd("quick"))
 	dock.queue_redraw()
 
 func open_file(e: Dictionary) -> void:
@@ -2058,6 +2163,9 @@ func draw_top() -> void:
 	x -= 54
 	top.draw_texture_rect(Icons.tex("mute" if stat.muted else "sound"), Rect2(x, 66, 38, 38), false, col.text)
 	quick_hit = Rect2(x - 14, 50, 118, 70)
+	x -= 54
+	top.draw_texture_rect(Icons.tex("tray"), Rect2(x, 66, 38, 38), false, col.text)
+	tray_hit = Rect2(x - 14, 50, 58, 70)
 
 func draw_hints() -> void:
 	var y := size.y - 74
@@ -2069,7 +2177,7 @@ func draw_hints() -> void:
 	var f := get_viewport().gui_get_focus_owner()
 	if f is Item and f.data.has("id"):
 		h.append(["X", "メニュー", options])
-		if windows.size() and not pad and not lib.has(page):
+		if windows.size() and not pad and not lib.has(page) and not (page == "tasks" and tasks_tab):
 			h.append(["Ctrl + Enter", "並べて開く", func():
 				ctrl_next = true
 				act("ui_accept")])
@@ -2077,9 +2185,11 @@ func draw_hints() -> void:
 		h.append(["L3", "カーソル", func(): pass])
 	if pad and page in ["home", "tasks"]:
 		h.append(["SELECT", "開いているアプリ" if page == "home" else "もとの画面", func(): cmd("tasks")])
+	if lib.has(page):
+		h.append(["R3" if pad else "R", "共有", share])
 	if page == "files":
 		h.append(["Y" if pad else "S", "名前順にする" if lib.files.newest else "新しい順にする", sort_files])
-	if page == "apps" or lib.has(page):
+	if page in ["apps", "tasks"] or lib.has(page):
 		h.append(["LR" if pad else "Q / E", "種類を切りかえ", switch_tab.bind(1)])
 	var x := size.x - MARGIN
 	h.reverse()

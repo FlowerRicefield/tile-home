@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import urllib.parse
 from collections import deque
 
 import dbus
@@ -20,6 +21,7 @@ import notes
 import pad
 import supers
 import th
+import tray
 
 NAME = "org.tilehome.Shell"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,10 +51,11 @@ class Shell(dbus.service.Object):
         self.away = False         # the plain KDE desktop is showing
         self.front = None
         self.keys_on = None
+        self.line = {"on": False, "rects": []}
 
     def push(self, cmd):
-        if cmd == "quick":
-            quick_toggle()
+        if cmd in ("quick", "tray"):
+            panel_toggle("TileHomeQuick" if cmd == "quick" else "TileHomeTray")
             return
         if cmd == "settings":
             say('{"ev":"settings"}')
@@ -116,6 +119,11 @@ class Shell(dbus.service.Object):
 
     def watch(self, e):
         """Keep track of what is in front."""
+        if e["ev"] == "layout":
+            line = {"on": bool(e.get("line")), "rects": e.get("rects") or []}
+            if line != self.line and (line["on"] or self.line["on"]):
+                self.line = line
+                self.show(t="line", dark=dark(), **line)
         if e["ev"] in ("stage", "home", "desktop"):
             self.away = e["ev"] == "desktop"
             if self.away:
@@ -148,6 +156,8 @@ class Shell(dbus.service.Object):
     def show(self, **e):
         if e["t"] == "osd" and self.shows and self.shows[-1]["t"] == "osd":
             self.shows.pop()
+        if e["t"] == "line":
+            self.shows = deque(s for s in self.shows if s["t"] != "line")
         self.shows.append(e)
         self.flush_show()
 
@@ -174,6 +184,17 @@ class Shell(dbus.service.Object):
             except Exception as e:
                 s = json.dumps({"error": str(e)})
             idle(lambda: ok(s))
+        threading.Thread(target=work, daemon=True).start()
+
+    @dbus.service.method(NAME, in_signature="ssi", out_signature="s", async_callbacks=("ok", "err"))
+    def Tray(self, what, key, i, ok, err):
+        def work():
+            try:
+                s = tray_answer(str(what), str(key), int(i))
+            except Exception:
+                s = {"rows": [{"type": "none", "label": "応答がありませんでした", "enabled": False}], "key": str(key)}
+            s["dark"] = dark()
+            idle(lambda: ok(json.dumps(s, ensure_ascii=False)))
         threading.Thread(target=work, daemon=True).start()
 
     @dbus.service.method(NAME, in_signature="ss", out_signature="s", async_callbacks=("ok", "err"))
@@ -270,6 +291,26 @@ class Center(dbus.service.Object):
                 return
 
 
+def tray_answer(what, key, i):
+    """What tray.qml shows next."""
+    b = tray.connect()
+    try:
+        if what == "press" and not next((t["only"] for t in tray.items(b) if t["key"] == key), False) and tray.press(b, key):
+            return {"close": True}
+        if what == "choose":
+            tray.choose(b, key, i)
+            return {"close": True}
+        if what == "list":
+            rows = [{"type": "app", "key": t["key"], "label": t["name"], "note": t["sub"], "own": t["own"], "menu": t["menu"],
+                     "pic": "file://" + urllib.parse.quote(t["icon"]) if t["icon"] else ""} for t in tray.items(b)]
+            return {"key": "", "rows": rows or [{"type": "none", "label": "常駐しているアプリはありません", "enabled": False}]}
+        title = what[5:] or next((t["name"] for t in tray.items(b) if t["key"] == key), "")
+        return {"key": key, "title": title, "rows": tray.menu(b, key, i)
+                or [{"type": "none", "label": "メニューはありません", "enabled": False}]}
+    finally:
+        b.close()
+
+
 def dark():
     try:
         with open(os.path.join(th.HOME, ".config/tile-home/config.json")) as f:
@@ -290,10 +331,10 @@ def pad_event(what):
     idle(go)
 
 
-def quick_toggle():
+def panel_toggle(name):
     # The panel owns the shortcut; pressing it from here keeps a single way in.
     bus.get_object("org.kde.kglobalaccel", "/component/kwin").invokeShortcut(
-        "TileHomeQuick", dbus_interface="org.kde.kglobalaccel.Component",
+        name, dbus_interface="org.kde.kglobalaccel.Component",
         reply_handler=lambda: None, error_handler=lambda e: None)
 
 
@@ -392,7 +433,7 @@ def finish():
     effect("unloadEffect", "tile_home_motion")
     for name in paused:
         effect("loadEffect", name)
-    for name in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-osd", "tile-home-shell"):
+    for name in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
         except dbus.DBusException:
@@ -441,7 +482,7 @@ def beat(_):
 
 
 glib.g_timeout_add(10000, beat, None)
-for extra in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-osd"):
+for extra in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd"):
     scripting().unloadScript(extra)
 # KWin's own animations would run on top of ours. The minimize ones could even get
 # stuck when a window is brought straight back, leaving it drawn at its old size.
@@ -451,6 +492,7 @@ for n in paused:
 effect("loadEffect", "tile_home_motion")
 load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
+load("tile-home-tray", "tray.qml")
 load("tile-home-osd", "osd.qml")
 pads.start()
 shell.app_keys()

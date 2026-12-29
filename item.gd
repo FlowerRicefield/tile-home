@@ -354,7 +354,12 @@ func _draw() -> void:
 		"tab":
 			if selected:
 				box(full, C.accent, size.y / 2)
-			text(BOLD, title, full, 24, Color.WHITE if selected else C.sub, HORIZONTAL_ALIGNMENT_CENTER)
+			if icon != "":
+				box(full, C.card, size.y / 2)
+				fit(Icons.tex(icon), Rect2(24, size.y / 2 - 15, 30, 30), C.text)
+				text(BOLD, title, Rect2(62, 0, size.x - 70, size.y), 24, C.text)
+			else:
+				text(BOLD, title, full, 24, Color.WHITE if selected else C.sub, HORIZONTAL_ALIGNMENT_CENTER)
 		"button":
 			box(full, C.card, 20)
 			text(BOLD, title, full, 28, C.danger if danger else C.text, HORIZONTAL_ALIGNMENT_CENTER)
