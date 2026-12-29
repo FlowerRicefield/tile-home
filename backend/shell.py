@@ -48,6 +48,7 @@ class Shell(dbus.service.Object):
         self.showing = None
         self.away = False         # the plain KDE desktop is showing
         self.front = None
+        self.keys_on = None
 
     def push(self, cmd):
         if cmd == "quick":
@@ -91,9 +92,6 @@ class Shell(dbus.service.Object):
     def Event(self, s):
         if s == '{"ev":"bye"}':
             finish()
-        if s.startswith('{"ev":"keys"'):
-            idle(lambda: mode("tile-home-keys", "keys.js", "true" in s))
-            return
         if s.startswith('{"ev":"float"'):
             idle(lambda: mode("tile-home-float", "float.qml", "true" in s))
             return
@@ -125,17 +123,26 @@ class Shell(dbus.service.Object):
         if e["ev"] in ("home", "desktop"):
             self.front = None
             pads.game = False
+            self.app_keys()
         elif e["ev"] in ("stage", "front"):
             self.front = now = (e["cls"], e["full"])
             if e["cls"].startswith("steam_app_"):
                 pads.game = True
+                self.app_keys()
                 return
 
             def work():
                 game = th.is_game(*now)
                 if self.front == now:
                     pads.game = game
+                    idle(self.app_keys)
             threading.Thread(target=work, daemon=True).start()
+
+    def app_keys(self):
+        on = not pads.game and not self.away
+        if on != self.keys_on:
+            self.keys_on = on
+            mode("tile-home-keys", "keys.js", on)
 
     # Things to show on top of everything (osd.qml): volume, notifications, short messages.
     def show(self, **e):
@@ -446,6 +453,7 @@ load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
 load("tile-home-osd", "osd.qml")
 pads.start()
+shell.app_keys()
 # Plasma registers its shortcuts whenever it starts, which at login may be after us.
 bus.watch_name_owner("org.kde.plasmashell", lambda o: o and after(6000, lambda _: super_take(1) or 0))
 threading.Thread(target=read_stdin, daemon=True).start()

@@ -9,8 +9,8 @@ const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.d
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
 const KEYS := [["Super", "ホーム（もう一度で開いているアプリ）"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
 	["Super + E", "ファイル"], ["Super + P", "写真"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + Q", "アプリを閉じる"],
-	["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
-	["Super + Tab", "アプリの切り替え"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
+	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
+	["Alt + W", "ホームに戻る"], ["Alt + Q", "使っているアプリを終了"], ["Alt + Tab", "アプリの切り替え（そのままQで終了）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
 const TILE := 360.0
 const MARGIN := 120.0
 
@@ -1312,7 +1312,7 @@ func build_stage() -> void:
 		var w := Item.BOLD.get_string_size(clock, 0, -1, 30).x
 		say(dock, Item.BOLD, clock, Vector2(size.x - 32 - w, size.y - 31), 30, col.text)
 		if not split.is_empty() and not split.pending:
-			say(dock, Item.REG, "Shift+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 668, size.y - 34), 20, col.sub))
+			say(dock, Item.REG, "Super+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 668, size.y - 34), 20, col.sub))
 	pages.stage.add_child(dock)
 	mark = Control.new()
 	mark.set_anchors_preset(PRESET_FULL_RECT)
@@ -1564,6 +1564,9 @@ func open_beside(a: Dictionary, title: String, id: String) -> void:
 	stage_tween.tween_property(pair[0], "modulate:a", 1.0, 0.2)
 	stage_tween.tween_property(old, "modulate:a", 0.0, 0.18)
 	stage_tween.tween_property(dock, "modulate:a", 1.0, 0.24)
+	for i in dock_items:
+		i.modulate.a = 0
+		stage_tween.tween_property(i, "modulate:a", 1.0, 0.24)
 	var second: Item = pair[1]
 	await get_tree().create_timer(0.26).timeout
 	old.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
@@ -1606,6 +1609,9 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 		stage_tween.tween_property(pair[1 - slot], "modulate:a", 1.0, 0.24)
 	stage_tween.tween_property(old, "modulate:a", 0.0, 0.18)
 	stage_tween.tween_property(dock, "modulate:a", 1.0, 0.24)
+	for i in dock_items:
+		i.modulate.a = 0
+		stage_tween.tween_property(i, "modulate:a", 1.0, 0.24)
 	stage_tween.chain().tween_callback(func():
 		old.visible = page != "stage" and pages[page] == old
 		old.modulate.a = 1)
@@ -1663,6 +1669,8 @@ func leave_stage(returning := true) -> void:
 		if not target:
 			stage_tween.tween_property(c, "modulate:a", 0.0, FLY)
 	stage_tween.tween_property(dock, "modulate:a", 0.0, 0.15)
+	for i in dock_items:
+		stage_tween.tween_property(i, "modulate:a", 0.0, 0.15)
 	stage_tween.chain().tween_callback(func():
 		pages.stage.visible = page == "stage"
 		dock.modulate.a = 1)
@@ -1671,7 +1679,8 @@ func fill_dock() -> void:
 	for i in dock_items:
 		i.queue_free()
 	dock_items.clear()
-	dock.modulate.a = 1
+	if page == "stage":
+		dock.modulate.a = 1      # otherwise it is fading away
 	var y := size.y - BAR + 10
 	var x := 20.0
 	var add := func(at: float, title: String, ic: String, w: float, press: Callable) -> Item:
@@ -1680,6 +1689,8 @@ func fill_dock() -> void:
 		i.position = Vector2(at, y)
 		i.size = Vector2(w, 64)
 		i.pressed.connect(press)
+		if page != "stage":
+			i.modulate.a = 0
 		pages.stage.add_child(i)
 		dock_items.append(i)
 		return i

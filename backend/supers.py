@@ -70,6 +70,9 @@ class Supers:
             self.put(a, [k for k in keys if not uses_super(k)])
         for a in mine:
             self.put(a, [OURS[a[1]]])
+        for a, _ in now:
+            if a[1] == "TileHomeZoom":       # Shift+Space in earlier versions
+                self.iface("/kglobalaccel", "KGlobalAccel").unRegister(dbus.Array(a, signature="s"), timeout=3)
         return len(mine) == len(OURS)
 
     def give_back(self):

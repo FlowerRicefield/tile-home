@@ -70,6 +70,7 @@ function leave(w, swapped, alone) {
     clear(w, ["thOut", "thGone"]);
     const r = swapped || !alone ? null : told("<"), ms = r ? r.ms : SWAP;
     w.thOut = travel(w, w.geometry, swapped ? w.geometry : r || inset(w.geometry, 0.94), ms);
+    w.thOutEnd = Date.now() + animationTime(ms);
     w.thGone = set({window: w, duration: animationTime(ms * (swapped ? 1 : 0.6)), animations: [
         {type: Effect.Opacity, from: 1, to: 0, curve: QEasingCurve.Linear}]});
 }
@@ -113,6 +114,7 @@ function added(w) {
     if (!h || h.minimized || !isApp(w) || w.fullScreen || !w.visible) return;
     effect.grab(w, Effect.WindowAddedGrabRole);
     w.thHide = fade(w, 0, 0, 600);
+    w.thHideEnd = Date.now() + animationTime(600);
     if (placed(w)) reveal(w);
     else w.windowDamaged.connect(drawn);
 }
@@ -137,6 +139,7 @@ function closed(w) {
     effects.setElevatedWindow(w, true);
     const r = above.length > 1 ? null : told("<"), ms = r ? r.ms : SWAP;
     w.thOut = travel(w, w.geometry, r || inset(w.geometry, 0.94), ms);
+    w.thOutEnd = Date.now() + animationTime(ms);
     fade(w, 1, 0, ms, QEasingCurve.OutQuad);
 }
 
@@ -154,11 +157,12 @@ function changed(w, old) {
     w.thMove = travel(w, old, now, MOVE);
 }
 
-function ended(w, id) {
-    const is = n => w[n] && (w[n] === id || w[n].indexOf && w[n].indexOf(id) >= 0);
-    if (is("thHide")) reveal(w);
-    else if (is("thOut")) landed(w);
-    else for (const n of ["thIn", "thShow", "thMove", "thFade"]) if (is(n)) delete w[n];
+function ended(w) {
+    // KWin does not say which animation ended, so go by the time. Leaving anything behind here
+    // would keep a closed app's window in memory.
+    const now = Date.now() + 60;
+    if (w.thHide && now >= w.thHideEnd) reveal(w);
+    if (w.thOut && now >= w.thOutEnd) landed(w);
 }
 
 function manage(w, since) {

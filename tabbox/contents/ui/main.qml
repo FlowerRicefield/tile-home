@@ -15,7 +15,7 @@ KWin.TabBoxSwitcher {
         flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
         color: "transparent"
         width: Math.min(tabBox.screenGeometry.width - 120 * k, Math.max(1, list.count) * cell + 64 * k)
-        height: 400 * k
+        height: 440 * k
         x: tabBox.screenGeometry.x + (tabBox.screenGeometry.width - width) / 2
         y: tabBox.screenGeometry.y + (tabBox.screenGeometry.height - height) / 2
 
@@ -32,10 +32,28 @@ KWin.TabBoxSwitcher {
             font.family: "LINE Seed JP"
             font.pixelSize: 28 * win.k
         }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 26 * win.k
+            visible: list.count > 0
+            text: "Q  アプリを終了"
+            color: "#a9a9b2"
+            font.family: "LINE Seed JP"
+            font.pixelSize: 20 * win.k
+        }
         ListView {
             id: list
             anchors.fill: parent
             anchors.margins: 32 * win.k
+            anchors.bottomMargin: 72 * win.k
+            focus: true
+            // Alt+Q: close the selected app and keep choosing (never Tile Home itself).
+            Keys.onPressed: event => {
+                if (event.key !== Qt.Key_Q || event.isAutoRepeat || !currentItem) return;
+                event.accepted = true;
+                if (!currentItem.isHome) tabBox.model.close(currentIndex);
+            }
             orientation: ListView.Horizontal
             clip: true
             model: tabBox.model
@@ -49,6 +67,7 @@ KWin.TabBoxSwitcher {
                 required property int index
                 required property var model
                 readonly property bool on: ListView.isCurrentItem
+                readonly property bool isHome: String(model.caption).startsWith("Tile Home")
                 width: win.cell
                 height: list.height
                 Rectangle {
@@ -88,7 +107,7 @@ KWin.TabBoxSwitcher {
                     anchors.leftMargin: 12 * win.k
                     anchors.right: card.right
                     anchors.verticalCenter: icon.verticalCenter
-                    text: tile.model.caption
+                    text: tile.isHome ? "ホーム" : tile.model.caption
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: tile.on ? "#ffffff" : "#a9a9b2"

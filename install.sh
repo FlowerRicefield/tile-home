@@ -25,10 +25,13 @@ X-KDE-Shortcuts=Meta+H
 EOF
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
 # Alt+Tab look (KWin keeps handling the keys)
-B="$HOME/.local/share/kwin/tabbox/tile_home"
-rm -rf "$B" && mkdir -p "$B" && cp -r tabbox/. "$B/"
+# A running KWin keeps using a layout it has loaded, so each version gets its own name.
+L="tile_home_$(cat tabbox/metadata.json tabbox/contents/ui/main.qml | md5sum | cut -c1-8)"
+T="$HOME/.local/share/kwin/tabbox"; B="$T/$L"
+rm -rf "$T"/tile_home* && mkdir -p "$B" && cp -r tabbox/. "$B/"
+sed -i "s/\"Id\": \"tile_home\"/\"Id\": \"$L\"/" "$B/metadata.json"
 E="$HOME/.local/share/kwin/effects/tile_home_motion"
 rm -rf "$E" && mkdir -p "$E" && cp -r effect/. "$E/"
-kwriteconfig6 --file kwinrc --group TabBox --key LayoutName tile_home
+kwriteconfig6 --file kwinrc --group TabBox --key LayoutName "$L"
 qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure || true
 echo installed

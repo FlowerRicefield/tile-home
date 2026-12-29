@@ -12,7 +12,7 @@ let split = false, zoom = false, sel = 0, slots = [null, null];
 const big = {};      // apps the user maximized: they cover the whole screen, bar included
 const bornAt = {};
 let floatOn = false;
-let keysOn = false, hoverSlot = -1, hoverFrom = {x: 0, y: 0};
+let hoverSlot = -1, hoverFrom = {x: 0, y: 0};
 const saved = {};    // window id -> look before Tile Home changed it
 const tracked = {};
 const lifted = {};   // dialogs kept in front
@@ -58,11 +58,6 @@ function frameFor(w) {
     return i < 0 || (zoom && i === sel) ? frame() : half(i);
 }
 
-function keys(on) {
-    // Shift+Space is only taken from apps while two of them are on screen.
-    if (on !== keysOn) { keysOn = on; emit({ev: "keys", on: on}); }
-}
-
 function floating() {
     // Buttons that appear in the top right corner while an app covers the bar.
     const on = !home && !paused && !!cur && !cur.fullScreen && !!big[curId];
@@ -85,7 +80,6 @@ function swap() {
 }
 
 function layout() {
-    keys(split && !home && !pending());
     if (!split) { emit({ev: "layout", ids: []}); return; }
     const g = screen(), k = scale();
     const c = r => [(r.x - g.x) / k, (r.y - g.y) / k, r.width / k, r.height / k];
@@ -427,6 +421,7 @@ function rim() {
     emit({ev: "rim", x: x, y: y});
 }
 
+let closedAt = 0;
 function command(c) {
     const i = c.indexOf(":"), name = i < 0 ? c : c.slice(0, i), arg = i < 0 ? "" : c.slice(i + 1);
     if (name === "home") goHome();
@@ -464,7 +459,12 @@ function command(c) {
     } else if (name === "min") {
         goHome();
     } else if (name === "closecur") {
-        if (cur) cur.closeWindow();
+        // A held key must not go on to close the app that takes over.
+        const held = Date.now() - closedAt < 700;
+        closedAt = Date.now();
+        if (cur && !held) cur.closeWindow();
+    } else if (name === "enlarge") {
+        if (split) toggleZoom(); else command("max");
     } else if (name === "swap") {
         if (split && !pending() && !home) {
             swap();
