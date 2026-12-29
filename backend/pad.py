@@ -21,9 +21,12 @@ LEFT, RIGHT, SIDE = 0x110, 0x111, 0x113
 ESC, CTRL, UP, PGUP, KLEFT, KRIGHT, DOWN, PGDN = 1, 29, 103, 104, 105, 106, 108, 109
 WHEEL, HWHEEL, WHEEL_HI, HWHEEL_HI = 8, 6, 11, 12
 STEAM_VIRTUAL = "28de:11ff"
-# kind: (strong motor, weak motor, milliseconds)
-RUMBLE = {"move": (0, .35, 28), "ok": (.35, .5, 50), "back": (0, .5, 40), "edge": (.5, 0, 45),
-          "mode": (.55, .55, 110), "note": (0, .7, 130)}
+# Short kicks feel like a click, long ones like a phone buzzing: the motors are spinning weights,
+# so they are cut off before they really get going. The weak motor is the crisp one.
+# kind: (strong motor, weak motor, milliseconds, times)
+RUMBLE = {"move": (0, .4, 10, 1), "ok": (0, .65, 15, 1), "back": (0, .5, 12, 1), "edge": (.3, 0, 16, 1),
+          "press": (0, .65, 14, 1), "release": (0, .4, 10, 1), "mode": (0, .6, 15, 2), "note": (0, .5, 14, 2)}
+GAP = 70     # milliseconds before each kick of a double one
 
 
 class Device:
@@ -88,13 +91,13 @@ class Device:
         self.grabbed = on
 
     def upload(self, strength):
-        for kind, (strong, weak, ms) in RUMBLE.items():
+        for kind, (strong, weak, ms, times) in RUMBLE.items():
             k = strength / 100 * 1.6
             level = [min(0xFFFF, int(v * k * 0xFFFF)) for v in (strong, weak)]
             if self.fake:
                 self.effects[kind] = kind
                 continue
-            buf = bytearray(struct.pack("<HhHHHHH2xHH28x", 0x50, self.effects.get(kind, -1), 0, 0, 0, ms, 0, *level))
+            buf = bytearray(struct.pack("<HhHHHHH2xHH28x", 0x50, self.effects.get(kind, -1), 0, 0, 0, ms, GAP if times > 1 else 0, *level))
             try:
                 fcntl.ioctl(self.fd, 0x40304580, buf)
                 self.effects[kind] = struct.unpack_from("<h", buf, 2)[0]
@@ -108,7 +111,7 @@ class Device:
             self.log.write(f"buzz {kind}\n")
             return
         try:
-            os.write(self.fd, EVENT.pack(0, 0, EV_FF, self.effects[kind], 1))
+            os.write(self.fd, EVENT.pack(0, 0, EV_FF, self.effects[kind], RUMBLE[kind][3]))
         except OSError:
             pass
 
@@ -299,8 +302,8 @@ class Pads(threading.Thread):
                 self.mouse.tap(CTRL, PGUP if code == LB else PGDN)
             elif down and code == START:
                 self.on("quick")
-            if down and code == click:
-                self.buzz("move")
+            if code in (click, X):
+                self.buzz("press" if down else "release")   # both halves, like a trackpad
 
     def hat(self, code, v):
         neg, pos = (KLEFT, KRIGHT) if code == HATX else (UP, DOWN)
