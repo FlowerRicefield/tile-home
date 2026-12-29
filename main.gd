@@ -73,6 +73,7 @@ var players := {}
 var pending := {}
 var quiet := true
 var pad_side := ""          # "<" or ">": the hand that should feel the current move
+var pad_push := false       # the move comes from a button (d-pad, LB/RB), not the stick
 var cursor_on := false       # the pad is driving the mouse pointer (backend/pad.py)
 var task_focus := ""         # window to select when the open-apps page appears
 var task_back := ""          # app to return to when Select is pressed again
@@ -325,6 +326,7 @@ func _process(dt: float) -> void:
 	if not active:
 		pad_dir = Vector2i.ZERO
 		return
+	var dpad := false
 	var d := Vector2i.ZERO
 	for j in Input.get_connected_joypads():
 		# Virtual mice (e.g. Sunshine's) can show up as unmapped joypads.
@@ -336,14 +338,18 @@ func _process(dt: float) -> void:
 			d.x = int(signf(x))
 		elif absf(y) > 0.55:
 			d.y = int(signf(y))
+		var stick := d
 		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_LEFT): d = Vector2i.LEFT
 		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_RIGHT): d = Vector2i.RIGHT
 		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_UP): d = Vector2i.UP
 		if Input.is_joy_button_pressed(j, JOY_BUTTON_DPAD_DOWN): d = Vector2i.DOWN
+		dpad = dpad or d != stick
 	if d != pad_dir:
 		pad_dir = d
 		pad_t = 0.4
+		pad_push = dpad
 		move(d)
+		pad_push = false
 	elif d != Vector2i.ZERO:
 		pad_t -= dt
 		if pad_t <= 0:
@@ -721,7 +727,9 @@ func close_windows(ids: Array) -> void:
 
 func switch_tab(d: int) -> void:
 	pad_side = "<" if d < 0 else ">"
+	pad_push = true
 	turn_tab(d)
+	pad_push = false
 	pad_side = ""
 
 func turn_tab(d: int) -> void:
@@ -2049,7 +2057,7 @@ func make_sounds() -> void:
 
 func sound(n: String) -> void:
 	if active:
-		cmd("buzz:" + n + (pad_side if n == "move" else ""))
+		cmd("buzz:" + (("push" if pad_push else "move") + pad_side if n == "move" else n))
 	if cfg.sounds and active:
 		players[n].play()
 

@@ -25,15 +25,16 @@ STEAM_VIRTUAL = "28de:11ff"
 # so they are cut off before they really get going. The weak motor is the crisp one.
 # The strong motor sits in the left grip and the weak one in the right, so "<" kinds are felt left
 # and ">" kinds right. The left one is heavier and needs a little longer to be felt.
-# kind: (left motor, right motor, milliseconds, times)
-RUMBLE = {"move": (.25, .4, 17, 1), "move<": (.48, 0, 20, 1), "move>": (0, .6, 17, 1),
-          "edge": (.4, .5, 26, 1), "edge<": (.65, 0, 28, 1), "edge>": (0, .9, 26, 1),
-          "ok": (0, .9, 24, 1), "back": (0, .7, 20, 1), "note": (0, .7, 22, 2), "mode": (.55, 0, 24, 2),
-          "press": (0, .9, 22, 1), "release": (0, .6, 16, 1), "scroll": (0, .42, 12, 1),
-          "tick": (.38, 0, 16, 1), "rim": (.65, 0, 28, 1)}
+# kind: (left motor, right motor, milliseconds, times, milliseconds to wait before each)
+# "push" is for LB/RB and the d-pad: pressing those jolts the hand, so it is strong and comes after the jolt.
+RUMBLE = {"move": (.3, .45, 17, 1, 0), "move<": (.95, 0, 30, 1, 0), "move>": (0, 1.05, 26, 1, 0),
+          "push": (.8, .8, 40, 1, 35), "push<": (1.2, 0, 55, 1, 35), "push>": (0, 1.2, 50, 1, 35),
+          "edge": (.8, .8, 45, 1, 30), "edge<": (1.2, 0, 60, 1, 30), "edge>": (0, 1.2, 55, 1, 30),
+          "ok": (0, .9, 24, 1, 0), "back": (0, .7, 20, 1, 0), "note": (0, .7, 22, 2, 70), "mode": (.7, 0, 28, 2, 70),
+          "press": (0, .9, 22, 1, 0), "release": (0, .6, 16, 1, 0), "scroll": (0, .42, 12, 1, 0),
+          "tick": (.42, 0, 16, 1, 0), "rim": (.95, 0, 34, 1, 0)}
 FINE = ("tick", "scroll")    # these come in rows and give way to everything else
 TICK, NOTCH = 110, 120       # pixels of travel per tick, wheel units per scroll tick
-GAP = 70     # milliseconds before each kick of a double one
 
 
 class Device:
@@ -101,15 +102,18 @@ class Device:
         if self.fake:
             self.log.write(f"buzz {kind}\n")
             return
-        left, right, ms, times = RUMBLE[kind]
+        left, right, ms, times, wait = RUMBLE[kind]
         side = "right" if right else "left"
         level = [min(0xFFFF, int(v * strength / 100 * 1.6 * 0xFFFF)) for v in (left, right)]
         # A pad has only 16 effect slots for everyone, games included: use one per side.
         buf = bytearray(struct.pack("<HhHHHHH2xHH28x", 0x50, self.effects.get(side, -1), 0, 0, 0, ms,
-                                    GAP if times > 1 else 0, *level))
+                                    wait, *level))
         try:
             fcntl.ioctl(self.fd, 0x40304580, buf)
             self.effects[side] = struct.unpack_from("<h", buf, 2)[0]
+            other = self.effects.get("left" if right else "right")
+            if kind[-1] in "<>" and other is not None:
+                os.write(self.fd, EVENT.pack(0, 0, EV_FF, other, 0))   # keep the other hand still
             os.write(self.fd, EVENT.pack(0, 0, EV_FF, self.effects[side], times))
         except OSError:
             pass
@@ -310,7 +314,7 @@ class Pads(threading.Thread):
                 self.mouse.key(held[code], down)
             elif down and code in (LB, RB):
                 self.mouse.tap(CTRL, PGUP if code == LB else PGDN)
-                self.buzz("move<" if code == LB else "move>")
+                self.buzz("push<" if code == LB else "push>")
             elif down and code == START:
                 self.on("quick")
                 self.buzz("ok")
@@ -322,7 +326,7 @@ class Pads(threading.Thread):
         self.mouse.key(neg, v < 0)
         self.mouse.key(pos, v > 0)
         if v:
-            self.buzz("move<")
+            self.buzz("push<")
 
     def glide(self, dt):
         """Left stick moves, right stick scrolls, left trigger slows down."""
