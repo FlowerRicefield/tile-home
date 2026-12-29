@@ -4,6 +4,7 @@
 When the UI goes away, stdin closes and every window is put back as it was.
 """
 import ctypes
+import hashlib
 import json
 import os
 import sys
@@ -110,11 +111,32 @@ def scripting():
     return dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"), "org.kde.kwin.Scripting")
 
 
+def fresh(path):
+    """Copy a QML file to a folder named after its content.
+
+    KWin outlives our updates and remembers both folder listings and compiled QML, so a
+    file added or changed in a folder it has already read would fail to load or stay old.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    folder = os.path.join(th.CACHE, "qml", hashlib.md5(data).hexdigest())
+    copy = os.path.join(folder, os.path.basename(path))
+    if not os.path.exists(copy):
+        os.makedirs(folder, exist_ok=True)
+        with open(copy + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(copy + ".tmp", copy)
+    return copy
+
+
 def load(name, file):
     sc = scripting()
     sc.unloadScript(name)
-    method = sc.loadDeclarativeScript if file.endswith(".qml") else sc.loadScript
-    method(os.path.join(HERE, file), name, signature="ss")
+    path = os.path.join(HERE, file)
+    if file.endswith(".qml"):
+        sc.loadDeclarativeScript(fresh(path), name, signature="ss")
+    else:
+        sc.loadScript(path, name, signature="ss")
     # Not /Scripting/Script<n>.run: KWin reuses those numbers after an unload, so
     # they can point at someone else's script. start() runs whatever is not running yet.
     sc.start(reply_handler=lambda: None, error_handler=lambda e: say('{"ev":"error"}'))
