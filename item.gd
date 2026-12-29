@@ -30,6 +30,11 @@ signal closed
 signal moved(dir: int)       # viewer: -1 previous, 1 next, 0 close
 var data := {}
 var pulse := 0.0
+var halo: ColorRect            # the frame, while this item has the focus
+var halo_at := Vector4.ZERO    # where it is now: centre and half size, in our coordinates
+var halo_r := 0.0
+var halo_from := Vector4.ZERO  # where this slide began
+var halo_still := false        # appears in place instead of sliding in
 var thumb: Texture2D
 var dragging := false
 
@@ -46,6 +51,7 @@ func _ready() -> void:
 	focus_entered.connect(func():
 		z_index = 1
 		pulse = 0.0
+		show_halo(main.quiet)
 		main.on_focus(self)
 		queue_redraw())
 	if kind == "dock" or on_press:
@@ -53,11 +59,15 @@ func _ready() -> void:
 		mouse_exited.connect(func(): hover = false; queue_redraw())
 	focus_exited.connect(func():
 		z_index = 0
+		if halo:
+			halo.queue_free()
+			halo = null
 		queue_redraw())
 
 func _process(dt: float) -> void:
 	if has_focus() and main.active:
 		pulse += dt
+		move_halo(dt)
 		queue_redraw()
 
 func set_cover(t: Texture2D) -> void:
@@ -200,6 +210,88 @@ func box(r: Rect2, c: Color, rad: float, border := 0.0, bc := Color.WHITE) -> vo
 		s.draw_center = c.a > 0
 	draw_style_box(s, r)
 
+# --- the frame around the selected item slides over from the previous one
+
+func halo_shape() -> Array:
+	var full := Rect2(Vector2.ZERO, size)
+	match kind:
+		"tile", "task": return [full, 28.0]
+		"cell", "file": return [full, 24.0]
+		"button", "row": return [full, 20.0]
+		"cat": return [full.grow(-6), 14.0]
+		"nav": return [Rect2((size.x - 104) / 2, 0, 104, 104), 52.0]
+	return []
+
+func halo_goal() -> Vector4:
+	var r: Rect2 = halo_shape()[0].grow(11)
+	var c := r.get_center()
+	return Vector4(c.x, c.y, r.size.x / 2, r.size.y / 2)
+
+func show_halo(still: bool) -> void:
+	if halo_shape().is_empty():
+		return
+	halo = ColorRect.new()
+	halo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	halo.material = ShaderMaterial.new()
+	halo.material.shader = preload("res://halo.gdshader")
+	add_child(halo)
+	# Start from where the frame was last seen, if that was just now.
+	var last: Dictionary = main.halo_last
+	halo_still = still or not main.active or last.is_empty() or last.page != main.page or last.overlay != main.overlay or Time.get_ticks_msec() - last.time > 250
+	halo_at = halo_goal()
+	halo_r = halo_shape()[1] + 11
+	if not halo_still:
+		var p: Vector2 = Vector2(last.at.x, last.at.y) - global_position
+		halo_at = Vector4(p.x, p.y, last.at.z, last.at.w)
+		halo_r = last.r
+	halo_from = halo_at
+	draw_halo(halo_at, halo_r)
+
+func move_halo(dt: float) -> void:
+	if not halo:
+		return
+	var goal := halo_goal()
+	var rad: float = halo_shape()[1] + 11
+	if halo_still:
+		halo_at = goal          # the page may still be finding its layout
+		halo_r = rad
+		halo_still = pulse < 0.1
+		draw_halo(halo_at, halo_r)
+	else:
+		dt = clampf(dt, 0.0001, 0.034)
+		var was := halo_at
+		var was_r := halo_r
+		var k := 1.0 - exp(-main.HALO_PULL * dt)
+		halo_at = halo_at.lerp(goal, k)
+		halo_r = lerpf(halo_r, rad, k)
+		if halo_at.distance_to(goal) < 0.5:
+			halo_at = goal
+			halo_r = rad
+			was = goal
+			was_r = rad
+		# Motion blur: the way it went while the "shutter" was open.
+		# Never from before the start, and short enough that the frame stays easy to follow.
+		var step := was.distance_to(halo_at)
+		var open: float = 0.0
+		if step > 0.01:
+			open = minf(main.shutter() / dt, minf(halo_from.distance_to(halo_at), 90.0) / step)
+		draw_halo(halo_at + (was - halo_at) * open, halo_r + (was_r - halo_r) * open)
+	main.halo_last = {at = halo_at + Vector4(global_position.x, global_position.y, 0, 0), r = halo_r, page = main.page, overlay = main.overlay, time = Time.get_ticks_msec()}
+
+func draw_halo(from: Vector4, from_r: float) -> void:
+	var a := Rect2(from.x - from.z, from.y - from.w, from.z * 2, from.w * 2)
+	var b := Rect2(halo_at.x - halo_at.z, halo_at.y - halo_at.w, halo_at.z * 2, halo_at.w * 2)
+	var r := a.merge(b).grow(2)
+	halo.position = r.position
+	halo.size = r.size
+	var m: ShaderMaterial = halo.material
+	m.set_shader_parameter("origin", r.position)
+	m.set_shader_parameter("extent", r.size)
+	m.set_shader_parameter("a_box", from)
+	m.set_shader_parameter("b_box", halo_at)
+	m.set_shader_parameter("radius", Vector2(from_r, halo_r))
+	m.set_shader_parameter("tint", main.col.accent.lerp(main.col.accent2, 0.5 + 0.5 * sin(pulse * 4.0)))
+
 func ring(r: Rect2, rad: float) -> void:
 	var c: Color = main.col.accent
 	c = c.lerp(main.col.accent2, 0.5 + 0.5 * sin(pulse * 4.0))
@@ -241,7 +333,6 @@ func _draw() -> void:
 			if running:
 				box(Rect2(size.x / 2 - 32, size.y + 22, 64, 8), C.accent, 4)
 			if foc:
-				ring(full, 28)
 				text(BOLD, title, Rect2(0, -76, 640, 44), 32, C.accent)
 		"nav":
 			var r := Rect2((size.x - 104) / 2, 0, 104, 104)
@@ -251,8 +342,6 @@ func _draw() -> void:
 				var br := Rect2(r.end.x - 36, 0, 40, 40)
 				box(br, C.accent, 20)
 				text(BOLD, str(badge), br, 22, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-			if foc:
-				ring(r, 52)
 			text(BOLD if foc else REG, title, Rect2(-10, 118, size.x + 20, 34), 22, C.accent if foc else C.text, HORIZONTAL_ALIGNMENT_CENTER)
 		"cell":
 			box(full, C.card, 24)
@@ -265,7 +354,7 @@ func _draw() -> void:
 			text(REG, title, Rect2(12, 150, size.x - 24, 36), 21, C.text, HORIZONTAL_ALIGNMENT_CENTER)
 			if selected:
 				draw_circle(Vector2(size.x - 26, 26), 9, C.accent, true, -1, true)
-			if foc or hover:
+			if hover and not foc:
 				ring(full, 24)
 		"card":                    # stands in for an app while it opens or closes
 			var rad := lerpf(28, 16, clampf((size.x - 360) / 1200, 0, 1))
@@ -314,8 +403,6 @@ func _draw() -> void:
 					fit(Icons.tex("photo"), Rect2(area.get_center() - Vector2(32, 32), Vector2(64, 64)), C.line)
 			if title != "":
 				text(BOLD if foc else REG, title, Rect2(16, size.y - 56, size.x - 32, 50), 21, C.text, HORIZONTAL_ALIGNMENT_CENTER)
-			if foc:
-				ring(full, 24)
 		"toast":
 			box(full, C.text, 36)
 			text(BOLD, title, full.grow_individual(-30, 0, -30, 0), 26, C.bg, HORIZONTAL_ALIGNMENT_CENTER)
@@ -343,16 +430,12 @@ func _draw() -> void:
 			var x := close_rect().get_center()
 			draw_line(x + Vector2(-9, -9), x + Vector2(9, 9), C.sub, 4, true)
 			draw_line(x + Vector2(9, -9), x + Vector2(-9, 9), C.sub, 4, true)
-			if foc:
-				ring(full, 28)
 		"cat":
 			if selected:
 				box(Rect2(0, 16, 6, size.y - 32), C.accent, 3)
 			var c: Color = C.accent if selected else C.text
 			fit(Icons.tex(icon), Rect2(28, size.y / 2 - 20, 40, 40), c)
 			text(BOLD if selected else REG, title, Rect2(92, 0, size.x - 100, size.y), 28, c)
-			if foc:
-				ring(full.grow(-6), 14)
 		"tab":
 			if selected:
 				box(full, C.accent, size.y / 2)
@@ -365,8 +448,6 @@ func _draw() -> void:
 		"button":
 			box(full, C.card, 20)
 			text(BOLD, title, full, 28, C.danger if danger else C.text, HORIZONTAL_ALIGNMENT_CENTER)
-			if foc:
-				ring(full, 20)
 		"row":
 			box(full, C.card, 20)
 			var tw := size.x - 72
@@ -405,5 +486,3 @@ func _draw() -> void:
 						box(Rect2(b.position, Vector2(x, 10)), C.accent, 5)
 					draw_circle(Vector2(b.position.x + x, size.y / 2), 18, C.accent, true, -1, true)
 					text(BOLD, "%d%%" % int(value), Rect2(size.x - 120, 0, 90, size.y), 26, C.text, HORIZONTAL_ALIGNMENT_RIGHT)
-			if foc:
-				ring(full, 20)

@@ -1,6 +1,7 @@
 extends Control
 # Tile Home: a console-style home screen for the Linux desktop.
 
+const HALO_PULL := 22.0     # how eagerly the frame follows the selection
 const FLY := 0.32            # seconds a tile takes to become an app, and back
 const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
 const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
@@ -79,6 +80,7 @@ var pending := {}
 var quiet := true
 var pad_side := ""          # "<" or ">": the hand that should feel the current move
 var idle_n := 0
+var halo_last := {}         # where the selection frame was last seen (item.gd)
 var by_pointer := false      # the focus is moving because the mouse passed over something
 var row_blur: ColorRect      # covers the tiles while they scroll
 var row_blur_tween: Tween
