@@ -47,6 +47,8 @@ var players := {}
 var pending := {}
 var quiet := true
 var hint_hits := []
+var subs := []                # open detail pages: [title, builder]
+var gen := 0                  # bumps when the rows are rebuilt; stale replies are dropped
 var threads: Array[Thread] = []
 
 func _ready() -> void:
@@ -281,7 +283,13 @@ func back() -> void:
 		return
 	if overlay:
 		sound("back")
+		var cancel: Callable = overlay.get_meta("cancel", Callable())
 		close_overlay()
+		if cancel.is_valid():
+			cancel.call()
+	elif page == "settings" and subs.size():
+		sound("back")
+		close_sub()
 	elif page == "settings" and not get_viewport().gui_get_focus_owner() in cats:
 		sound("back")
 		cats[cat].grab_focus()
@@ -520,6 +528,35 @@ func build_settings() -> void:
 	rows.add_theme_constant_override("separation", 18)
 	pad_box(rows_scroll, rows)
 
+func new_rows() -> int:
+	gen += 1
+	clear(rows)
+	rows_scroll.scroll_vertical = 0
+	return gen
+
+# Detail pages replace the right-hand rows; "back" returns one level.
+func open_sub(t: String, build: Callable) -> void:
+	subs.append([t, build])
+	show_sub()
+
+func show_sub() -> void:
+	quiet = true
+	cats[cat].grab_focus()
+	new_rows()
+	head(subs.back()[0])
+	subs.back()[1].call()
+	enter_rows()
+
+func close_sub() -> void:
+	subs.pop_back()
+	if subs.is_empty():
+		show_cat(cat)
+		quiet = true
+		cats[cat].grab_focus()
+		enter_rows()
+	else:
+		show_sub()
+
 func enter_rows() -> void:
 	for r in rows.get_children():
 		if r is Item:
@@ -531,15 +568,15 @@ func show_cat(i: int) -> void:
 	for k in cats.size():
 		cats[k].selected = k == i
 		cats[k].queue_redraw()
-	clear(rows)
-	rows_scroll.scroll_vertical = 0
+	subs.clear()
+	new_rows()
 	match i:
 		0:
 			var b := add_row("画面の明るさ", "slider", 50)
 			b.adjusted.connect(func(v): later("bright", ["set-brightness", v]))
 			api(["brightness"], func(d): upd(b, d.get("brightness")))
 			dark_row()
-			link("解像度・配置などの詳細", "kcm_kscreen")
+			display_rows()
 		1:
 			var v := add_row("音量", "slider", stat.get("volume", 0))
 			v.adjusted.connect(func(x): later("vol", ["set-volume", x]))
@@ -549,8 +586,9 @@ func show_cat(i: int) -> void:
 				api(["toggle-mute"], func(_d): poll()))
 			sound_row()
 			head("音の出力先")
+			var g1 := gen
 			api(["audio"], func(d):
-				if cat != 1: return
+				if g1 != gen: return
 				upd(v, d.get("volume"))
 				upd(m, d.get("muted"))
 				var sinks := []
@@ -563,23 +601,28 @@ func show_cat(i: int) -> void:
 						for q in sinks:
 							q.selected = q == r
 							q.queue_redraw())
-				link("音の詳細", "kcm_pulseaudio"))
+				add_row("マイクとアプリごとの音量", "link").pressed.connect(open_sub.bind("マイクとアプリごとの音量", sound_detail)))
 		2:
-			api(["network"], func(d):
-				if cat != 2: return
+			var g := gen
+			api(["net-detail"], func(d):
+				if g != gen: return
 				var con: Array = d.get("connected", [])
-				add_row("インターネット接続", "value", "接続中" if con.size() else "つながっていません")
+				add_row("インターネット接続", "value", "つながっていません" if con.is_empty() else ("接続中" if d.get("connectivity") == "full" else "制限あり"))
 				for c in con:
 					add_row("有線" if c.type == "ethernet" else "Wi-Fi", "value", c.connection)
+					add_row("IPアドレス", "value", c.ip)
+					add_row("ルーター", "value", c.gateway)
+					add_row("DNS", "value", c.dns)
+					add_row("MACアドレス", "value", c.mac)
 				if d.get("has_wifi"):
 					var w := add_row("Wi-Fi", "toggle", d.wifi_enabled)
 					w.pressed.connect(func():
 						upd(w, not w.value)
-						api(["wifi", "on" if w.value else "off"]))
-				link("ネットワークの詳細", "kcm_networkmanagement"))
+						api(["wifi", "on" if w.value else "off"])))
 		3:
+			var g := gen
 			api(["bluetooth"], func(d):
-				if cat != 3: return
+				if g != gen: return
 				if not d.get("available"):
 					add_row("Bluetooth", "value", "使えません")
 					return
@@ -590,12 +633,15 @@ func show_cat(i: int) -> void:
 				head("登録済みの機器")
 				for x in d.devices:
 					var r := add_row(x.name, "toggle", x.connected)
+					r.data = {id = x.mac}
+					r.options.connect(func(): dialog(x.name, [["登録を消す", func():
+						api(["bt-remove", x.mac], func(_d): if page == "settings" and cat == 3 and subs.is_empty(): show_cat(3)), true], ["やめる", Callable(), false]]))
 					r.pressed.connect(func():
 						upd(r, not r.value)
 						api(["bt-connect" if r.value else "bt-disconnect", x.mac]))
 				if d.devices.is_empty():
 					add_row("まだありません", "")
-				link("新しい機器を登録する", "kcm_bluetooth"))
+				add_row("新しい機器を登録する", "link").pressed.connect(open_sub.bind("新しい機器を登録する", bt_detail)))
 		4:
 			dark_row()
 			sound_row()
@@ -622,16 +668,16 @@ func show_cat(i: int) -> void:
 			var q := add_row("Tile Homeを終了する", "link")
 			q.pressed.connect(func(): get_tree().quit())
 		5:
+			var g5 := gen
 			api(["sysinfo"], func(d):
-				if cat != 5 or d.is_empty(): return
+				if g5 != gen or d.is_empty(): return
 				var g := 1073741824.0
 				add_row("空き容量", "value", "%.0f GB / %.0f GB" % [d.disk_free / g, d.disk_total / g])
 				add_row("メモリ", "value", "%.1f GB 使用中 / %.0f GB" % [d.mem_used / g, d.mem_total / g])
 				add_row("OS", "value", d.os)
 				add_row("CPU", "value", d.cpu)
 				add_row("GPU", "value", d.gpu)
-				add_row("パソコンの名前", "value", d.hostname)
-				link("すべてのシステム設定を開く", ""))
+				add_row("パソコンの名前", "value", d.hostname))
 
 func add_row(t: String, control := "", value: Variant = "", sub := "") -> Item:
 	var r := Item.new(self, "row", t)
@@ -644,7 +690,7 @@ func add_row(t: String, control := "", value: Variant = "", sub := "") -> Item:
 	rows.add_child(r)
 	r.focus_neighbor_left = r.get_path_to(cats[cat])
 	r.focus_neighbor_right = NodePath(".")
-	if rows.get_child(0) == r:
+	if rows.get_children().filter(func(x): return x is Item).size() == 1:
 		cats[cat].focus_neighbor_right = cats[cat].get_path_to(r)
 	return r
 
@@ -656,8 +702,137 @@ func head(t: String) -> void:
 	l.add_theme_color_override("font_color", col.sub)
 	rows.add_child(l)
 
-func link(t: String, kcm: String) -> void:
-	add_row(t, "link").pressed.connect(func(): api(["settings", kcm]))
+# --- display details
+
+const ROT := {none = "標準", right = "右に回転", inverted = "上下逆", left = "左に回転"}
+
+func display_rows() -> void:
+	var g := gen
+	api(["displays"], func(d):
+		if g != gen: return
+		var many: bool = d.get("displays", []).size() > 1
+		for o in d.get("displays", []):
+			if many:
+				head("モニター " + o.name)
+			var res := []
+			var seen := {}
+			var hz := []
+			for x in o.modes:
+				var k := "%d × %d" % [x.w, x.h]
+				if not seen.has(k):
+					seen[k] = true
+					res.append([k, x.id, x.w == o.w and x.h == o.h])
+				if x.w == o.w and x.h == o.h:
+					hz.append(["%d Hz" % x.hz, x.id, x.hz == o.hz])
+			var sc := []
+			var pct := int(round(o.scale * 100))
+			var steps := [100, 125, 150, 175, 200]
+			if not pct in steps:
+				steps.append(pct)
+				steps.sort()
+			for x in steps:
+				sc.append(["%d%%" % x, x / 100.0, x == pct])
+			var ro := []
+			for k in ROT:
+				ro.append([ROT[k], k, k == o.rotation])
+			choice("解像度", o.name, "mode", res)
+			choice("画面のなめらかさ", o.name, "mode", hz)
+			choice("文字やボタンの大きさ", o.name, "scale", sc)
+			choice("画面の向き", o.name, "rotation", ro))
+
+func choice(t: String, out: String, key: String, opts: Array) -> void:
+	var now := ""
+	for o in opts:
+		if o[2]:
+			now = o[0]
+	add_row(t, "choice", now).pressed.connect(open_sub.bind(t, func():
+		for o in opts:
+			var r := add_row(o[0], "radio")
+			r.selected = o[2]
+			r.pressed.connect(func():
+				if not o[2]:
+					try_display(out, key, o[1]))))
+
+func try_display(out: String, key: String, v: Variant) -> void:
+	api(["display-set", out, key, v], func(d):
+		if not d.get("ok"):
+			return
+		dialog("この画面で使いますか？", [["元に戻す", display_done.bind("display-revert"), false], ["このまま使う", display_done.bind("display-keep"), false]])
+		overlay.set_meta("cancel", display_done.bind("display-revert"))
+		count(overlay, 15))
+
+func count(o: Control, n: int) -> void:
+	# The backend has its own timer too, so a hidden dialog still reverts.
+	while n > 0:
+		if not is_instance_valid(o) or overlay != o:
+			return
+		o.get_meta("label").text = "この画面で使いますか？（%d秒）" % n
+		await get_tree().create_timer(1.0).timeout
+		n -= 1
+	if is_instance_valid(o) and overlay == o:
+		close_overlay()
+		display_done("display-revert")
+
+func display_done(cmd: String) -> void:
+	api([cmd], func(_d):
+		if page == "settings" and cat == 0:
+			show_cat(0)
+			cats[0].grab_focus())
+
+# --- sound details
+
+func sound_detail() -> void:
+	var g := gen
+	api(["audio-detail"], func(d):
+		if g != gen: return
+		var src: Array = d.get("sources", [])
+		for s in src:
+			if s["default"]:
+				var v := add_row("マイクの音量", "slider", s.volume)
+				v.adjusted.connect(func(x): later("mic", ["set-mic", x]))
+				var m := add_row("マイクを切る", "toggle", s.muted)
+				m.pressed.connect(func():
+					upd(m, not m.value)
+					api(["mute-mic", "1" if m.value else "0"]))
+		if src.size():
+			head("使うマイク")
+		for s in src:
+			var r := add_row(s.description, "radio")
+			r.selected = s["default"]
+			r.pressed.connect(func():
+				api(["set-source", s.name], func(_d): if g == gen: show_sub()))
+		head("アプリごとの音量")
+		for s in d.get("streams", []):
+			var r := add_row(s.name, "slider", s.volume, s.media)
+			r.adjusted.connect(func(x): later("stream%d" % int(s.index), ["set-stream", int(s.index), x]))
+		if d.get("streams", []).is_empty():
+			add_row("いま音を出しているアプリはありません")
+		enter_rows())
+
+# --- bluetooth pairing
+
+func bt_detail() -> void:
+	var g := gen
+	var wait := add_row("探しています…", "", "", "機器をペアリングモードにしてください")
+	api(["bt-scan"], func(d):
+		if g != gen: return
+		wait.title = "もう一度探す"
+		wait.sub = "%d台見つかりました" % d.get("devices", []).size()
+		wait.queue_redraw()
+		wait.pressed.connect(show_sub)
+		for x in d.get("devices", []):
+			var r := add_row(x.name, "link")
+			r.pressed.connect(func():
+				if r.sub == "登録しています…": return
+				r.sub = "登録しています…"
+				r.queue_redraw()
+				api(["bt-pair", x.mac], func(q):
+					if g != gen: return
+					if q.get("ok"):
+						close_sub()
+					else:
+						r.sub = "登録できませんでした。ペアリングモードか確認してください"
+						r.queue_redraw())))
 
 func dark_row() -> void:
 	var r := add_row("暗い画面にする", "toggle", cfg.dark)
@@ -799,6 +974,8 @@ func dialog(t: String, buttons: Array) -> void:
 	p.size = Vector2(720, h)
 	p.position = (size - p.size) / 2
 	overlay.add_child(p)
+	var o := overlay
+	o.resized.connect(func(): p.position = (o.size - p.size) / 2)
 	var l := Label.new()
 	l.text = t
 	l.add_theme_font_override("font", Item.BOLD)
@@ -808,6 +985,7 @@ func dialog(t: String, buttons: Array) -> void:
 	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	l.position = Vector2(40, 40)
 	l.size = Vector2(640, 50)
+	overlay.set_meta("label", l)
 	p.add_child(l)
 	var y := 120.0
 	var first: Item
@@ -1027,6 +1205,47 @@ func selftest(dir: String) -> void:
 	act("ui_down"); print("row-down ", foc())
 	back(); print("back ", foc())
 	back(); print("back ", foc())
+	go("settings")
+	for c in [[0, "解像度"], [1, "マイクとアプリごとの音量"], [3, "新しい機器を登録する"]]:
+		cats[c[0]].grab_focus()
+		await get_tree().create_timer(1.5).timeout
+		await shot(dir, "cat%d" % c[0])
+		for r in rows.get_children():
+			if r is Item and r.title == c[1]:
+				r.grab_focus()
+				act("ui_accept")
+				break
+		await get_tree().create_timer(11.0 if c[0] == 3 else 1.5).timeout
+		print("sub ", subs.size(), " ", foc())
+		await shot(dir, "sub%d" % c[0])
+		back(); print("sub-back ", subs.size(), " ", foc())
+	cats[0].grab_focus()
+	await get_tree().create_timer(1.5).timeout
+	if OS.get_environment("TILE_HOME_SCALE") != "":
+		for keep in [false, true]:
+			for r in rows.get_children():
+				if r is Item and r.title == "文字やボタンの大きさ":
+					print("scale now ", r.value)
+					r.grab_focus()
+					act("ui_accept")
+					break
+			for r in rows.get_children():
+				if r is Item and r.title == "125%":
+					r.grab_focus()
+					act("ui_accept")
+			await get_tree().create_timer(2.5).timeout
+			print("confirm ", foc(), " ", overlay.get_meta("label").text if overlay else "none")
+			await shot(dir, "confirm")
+			if keep:
+				act("ui_down")
+				act("ui_accept")
+			else:
+				back()
+			await get_tree().create_timer(3.0).timeout
+		for r in rows.get_children():
+			if r is Item and r.title == "文字やボタンの大きさ":
+				print("scale kept ", r.value)
+	go("home")
 	navs[6].grab_focus()
 	act("ui_accept"); print("power ", foc())
 	await shot(dir, "power")

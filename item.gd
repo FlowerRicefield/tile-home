@@ -207,7 +207,7 @@ func _draw() -> void:
 				tw -= 130
 			elif control == "slider":
 				tw = _bar().position.x - 60
-			elif control == "value":
+			elif control in ["value", "choice"]:
 				tw = 330
 			if sub != "":
 				text(REG, title, Rect2(36, 16, tw, 40), 28, C.text)
@@ -223,6 +223,9 @@ func _draw() -> void:
 				"radio":
 					if selected:
 						draw_polyline(PackedVector2Array([Vector2(size.x - 80, size.y / 2), Vector2(size.x - 66, size.y / 2 + 14), Vector2(size.x - 40, size.y / 2 - 14)]), C.accent, 6, true)
+				"choice":
+					text(REG, str(value), Rect2(380, 0, size.x - 460, size.y), 26, C.sub, HORIZONTAL_ALIGNMENT_RIGHT)
+					draw_polyline(PackedVector2Array([Vector2(size.x - 54, size.y / 2 - 12), Vector2(size.x - 42, size.y / 2), Vector2(size.x - 54, size.y / 2 + 12)]), C.sub, 4, true)
 				"link":
 					draw_polyline(PackedVector2Array([Vector2(size.x - 54, size.y / 2 - 12), Vector2(size.x - 42, size.y / 2), Vector2(size.x - 54, size.y / 2 + 12)]), C.sub, 4, true)
 				"value":

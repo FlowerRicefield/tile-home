@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 HOME = os.path.expanduser("~")
 CACHE = os.path.join(HOME, ".cache", "tile-home")
@@ -475,15 +476,133 @@ def power(action):
     return {"ok": True}
 
 
-def open_settings(page):
-    kde = "kde" in current_desktops()
-    if kde:
-        spawn(["systemsettings"] + ([page] if page else []))
-    else:
-        gmap = {"kcm_kscreen": "display", "kcm_pulseaudio": "sound", "kcm_networkmanagement": "network",
-                "kcm_bluetooth": "bluetooth", "kcm_about-distro": "system"}
-        spawn(["gnome-control-center"] + ([gmap[page]] if page in gmap else []))
+# ---------------------------------------------------------------- display
+
+ROT = {1: "none", 2: "left", 4: "inverted", 8: "right"}
+REVERT = os.path.join(CACHE, "display-revert.json")
+
+
+def displays():
+    try:
+        outs = json.loads(run(["kscreen-doctor", "-j"]))["outputs"]
+    except Exception:
+        return []
+    res = []
+    for o in outs:
+        if not (o.get("connected") and o.get("enabled")):
+            continue
+        modes = {}
+        for m in o["modes"]:
+            key = (m["size"]["width"], m["size"]["height"], round(m["refreshRate"]))
+            if key not in modes or m["id"] == o["currentModeId"]:
+                modes[key] = m["id"]
+        cur = next((m for m in o["modes"] if m["id"] == o["currentModeId"]), None)
+        res.append({
+            "name": o["name"], "scale": o.get("scale", 1), "rotation": ROT.get(o.get("rotation", 1), "none"),
+            "mode": o["currentModeId"],
+            "w": cur["size"]["width"] if cur else 0, "h": cur["size"]["height"] if cur else 0,
+            "hz": round(cur["refreshRate"]) if cur else 0,
+            "modes": [{"w": k[0], "h": k[1], "hz": k[2], "id": v}
+                      for k, v in sorted(modes.items(), reverse=True)],
+        })
+    return res
+
+
+def display_set(name, key, val):
+    """Apply one change; a detached watchdog undoes it unless display-keep runs."""
+    if key not in ("mode", "scale", "rotation"):
+        return {"ok": False}
+    cur = next((d for d in displays() if d["name"] == name), None)
+    if not cur:
+        return {"ok": False}
+    os.makedirs(CACHE, exist_ok=True)
+    token = str(os.getpid())
+    pre = f"output.{name}."
+    with open(REVERT, "w") as f:
+        json.dump({"token": token, "args": [f"{pre}mode.{cur['mode']}", f"{pre}scale.{cur['scale']}",
+                                            f"{pre}rotation.{cur['rotation']}"]}, f)
+    spawn([sys.executable, os.path.abspath(__file__), "display-watch", token])
+    run(["kscreen-doctor", f"{pre}{key}.{val}"], timeout=10)
     return {"ok": True}
+
+
+def display_revert(token=None):
+    try:
+        with open(REVERT) as f:
+            d = json.load(f)
+    except Exception:
+        return {"ok": False}
+    if token and d["token"] != token:
+        return {"ok": False}
+    os.remove(REVERT)
+    run(["kscreen-doctor"] + d["args"], timeout=10)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- sound / network / bluetooth details
+
+def pct(vol):
+    try:
+        return int(next(iter(vol.values()))["value_percent"].strip("%"))
+    except Exception:
+        return 0
+
+
+def pactl_json(kind):
+    try:
+        return json.loads(run(["pactl", "-f", "json", "list", kind]) or "[]")
+    except Exception:
+        return []
+
+
+def audio_detail():
+    default = run(["pactl", "get-default-source"])
+    src = [{"name": s["name"], "description": s["description"], "default": s["name"] == default,
+            "volume": pct(s["volume"]), "muted": s["mute"]}
+           for s in pactl_json("sources") if not s["name"].endswith(".monitor")]
+    streams = []
+    for s in pactl_json("sink-inputs"):
+        p = s.get("properties", {})
+        name = p.get("application.name") or p.get("media.name") or "?"
+        if name != "Tile Home":
+            streams.append({"index": s["index"], "name": name, "media": p.get("media.name", ""),
+                            "volume": min(100, pct(s["volume"]))})
+    return {"sources": src, "streams": streams}
+
+
+def net_detail():
+    res = network()
+    for c in res["connected"]:
+        o = run(["nmcli", "-t", "-e", "no", "-f", "GENERAL.HWADDR,IP4", "dev", "show", c["device"]])
+        kv = [l.split(":", 1) for l in o.splitlines() if ":" in l]
+        c["mac"] = next((v for k, v in kv if k == "GENERAL.HWADDR"), "")
+        c["ip"] = next((v.split("/")[0] for k, v in kv if k.startswith("IP4.ADDRESS")), "")
+        c["gateway"] = next((v for k, v in kv if k == "IP4.GATEWAY"), "")
+        c["dns"] = "、".join(v for k, v in kv if k.startswith("IP4.DNS"))
+    res["connectivity"] = run(["nmcli", "-t", "networking", "connectivity"])
+    return res
+
+
+def bt_lines(*args):
+    return dict(re.findall(r"Device ([0-9A-F:]{17}) (.+)", run(["bluetoothctl", "devices", *args])))
+
+
+def bt_scan():
+    run(["bluetoothctl", "--timeout", "8", "scan", "on"], timeout=12)
+    paired = bt_lines("Paired")
+    return {"devices": [{"mac": m, "name": n} for m, n in bt_lines().items()
+                        if m not in paired and n.replace("-", ":") != m]}
+
+
+def bt_pair(mac):
+    # Keep discovery running: BlueZ forgets unpaired devices soon after it stops.
+    spawn(["bluetoothctl", "--timeout", "25", "scan", "on"])
+    run(["bluetoothctl", "--agent", "NoInputNoOutput", "pair", mac], timeout=25)
+    ok = "Paired: yes" in run(["bluetoothctl", "info", mac])
+    if ok:
+        run(["bluetoothctl", "trust", mac])
+        run(["bluetoothctl", "connect", mac], timeout=15)
+    return {"ok": ok}
 
 
 def kwin_script(js):
@@ -563,8 +682,42 @@ def main():
         out(kwin_script("for (const w of workspace.windowList()) if (w.minimizable) w.minimized = true;"))
     elif c == "power":
         out(power(a[1]))
-    elif c == "settings":
-        out(open_settings(a[1] if len(a) > 1 else ""))
+    elif c == "displays":
+        out({"displays": displays()})
+    elif c == "display-set":
+        out(display_set(a[1], a[2], a[3]))
+    elif c == "display-keep":
+        if os.path.exists(REVERT):
+            os.remove(REVERT)
+        out({"ok": True})
+    elif c == "display-revert":
+        out(display_revert())
+    elif c == "display-watch":
+        time.sleep(17)
+        display_revert(a[1])
+    elif c == "audio-detail":
+        out(audio_detail())
+    elif c == "set-source":
+        run(["pactl", "set-default-source", a[1]])
+        out({"ok": True})
+    elif c == "set-mic":
+        run(["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{max(0, min(100, int(a[1])))}%"])
+        out({"ok": True})
+    elif c == "mute-mic":
+        run(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", a[1]])
+        out({"ok": True})
+    elif c == "set-stream":
+        run(["pactl", "set-sink-input-volume", str(int(a[1])), f"{max(0, min(100, int(a[2])))}%"])
+        out({"ok": True})
+    elif c == "net-detail":
+        out(net_detail())
+    elif c == "bt-scan":
+        out(bt_scan())
+    elif c == "bt-pair":
+        out(bt_pair(a[1]))
+    elif c == "bt-remove":
+        run(["bluetoothctl", "remove", a[1]])
+        out({"ok": True})
     else:
         out({"error": "unknown command " + c})
 
