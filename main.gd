@@ -4,6 +4,9 @@ extends Control
 const HALO_PULL := 22.0     # how eagerly the frame follows the selection
 const BALL := 15.0          # radius of the frame as a ball in flight
 const BALL_PULL := 21.0
+const ROLL_SHRINK := 0.07   # seconds to become a ball, in the step by step style
+const ROLL_TIME := 0.12     # seconds to cross over
+const FRAMES := [["steps", "その場で縮んで、転がって、弾ける"], ["ball", "縮みながら飛んで、弾ける"], ["slide", "枠のまま滑る"]]
 const FLY := 0.32            # seconds a tile takes to become an app, and back
 const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
 const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
@@ -19,7 +22,7 @@ const MARGIN := 120.0
 
 var col: Dictionary = LIGHT
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, ball = true, pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", pins = []}
 var cfg_path := ""
 var backend := ""
 var apps := []
@@ -1035,11 +1038,20 @@ func show_cat(i: int) -> void:
 				save()
 				send_pad()
 				cmd("buzz:ok"))
-			var bl := add_row("選択の枠をボールにして飛ばす", "toggle", cfg.ball, "オフにすると、枠の形のまま滑ります")
-			bl.pressed.connect(func():
-				cfg.ball = not cfg.ball
-				upd(bl, cfg.ball)
-				save())
+			var style: Array = FRAMES.filter(func(f): return f[0] == cfg.frame)
+			add_row("選択の枠の動き", "choice", style[0][1] if style.size() else "").pressed.connect(open_sub.bind("選択の枠の動き", func():
+				# Stays open: moving up and down right here shows the difference.
+				var all := []
+				for f in FRAMES:
+					var r := add_row(f[1], "radio")
+					r.selected = f[0] == cfg.frame
+					all.append(r)
+					r.pressed.connect(func():
+						cfg.frame = f[0]
+						save()
+						for o in all:
+							o.selected = o == r
+							o.queue_redraw())))
 			var mb := add_row("動きのぼかし", "slider", cfg.blur, "アプリを開いたり戻ったりするときの残像。0%で使いません")
 			mb.adjusted.connect(func(v):
 				cfg.blur = v

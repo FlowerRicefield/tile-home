@@ -269,8 +269,10 @@ func move_halo(dt: float) -> void:
 		dt = clampf(dt, 0.0001, 0.034)
 		var was := halo_at
 		var was_r := halo_r
-		if main.cfg.ball:
+		if main.cfg.frame == "ball":
 			fly_ball(goal, rad, dt)
+		elif main.cfg.frame == "steps":
+			roll_ball(goal, rad, dt)
 		else:
 			var k := 1.0 - exp(-main.HALO_PULL * dt)
 			halo_at = halo_at.lerp(goal, k)
@@ -303,21 +305,48 @@ func fly_ball(goal: Vector4, rad: float, dt: float) -> void:
 		halo_grown *= exp(-38.0 * dt)
 		halo_push = 0.0
 	else:
-		# A spring that overshoots once. Small steps keep it the same at any frame rate.
-		for _i in 4:
-			halo_push += ((1.0 - halo_grown) * 1500.0 - halo_push * 42.0) * dt / 4
-			halo_grown += halo_push * dt / 4
-		if left == Vector2.ZERO and absf(1.0 - halo_grown) < 0.002 and absf(halo_push) < 0.1:
-			halo_grown = 1.0
-			halo_push = 0.0
+		pop_halo(dt)
+		if left == Vector2.ZERO and halo_grown == 1.0:
 			halo_big = Vector3(goal.z, goal.w, rad)
+	place_ball(Vector2(goal.x, goal.y) - left)
+
+func roll_ball(goal: Vector4, rad: float, dt: float) -> void:
+	# One thing after the other: shrink on the spot, cross over at a steady speed, pop open there.
+	var left := Vector2(goal.x - halo_at.x, goal.y - halo_at.y)
+	if left.length() > 1.0 and halo_grown > 0.0:
+		halo_grown = maxf(0.0, halo_grown - dt / main.ROLL_SHRINK)
+		halo_push = 0.0
+	elif left.length() > 1.0:
+		halo_big = Vector3(goal.z, goal.w, rad)     # unseen as a ball, so it can change here
+		var way := Vector2(goal.x - halo_from.x, goal.y - halo_from.y).length()
+		left = left.move_toward(Vector2.ZERO, maxf(way / main.ROLL_TIME, 1500.0) * dt)
+	else:
+		left = Vector2.ZERO
+		halo_big = halo_big.lerp(Vector3(goal.z, goal.w, rad), 1.0 - exp(-30.0 * dt))
+		pop_halo(dt)
+	place_ball(Vector2(goal.x, goal.y) - left)
+
+func pop_halo(dt: float) -> void:
+	# A spring that overshoots once. Small steps keep it the same at any frame rate.
+	for _i in 4:
+		halo_push += ((1.0 - halo_grown) * 1500.0 - halo_push * 42.0) * dt / 4
+		halo_grown += halo_push * dt / 4
+	if absf(1.0 - halo_grown) < 0.002 and absf(halo_push) < 0.1:
+		halo_grown = 1.0
+		halo_push = 0.0
+
+func place_ball(c: Vector2) -> void:
 	# Popping past the full size by a few pixels, not by a share of a wide row.
 	var g := minf(halo_grown, 1.0)
 	var over := maxf(halo_grown - 1.0, 0.0) * 90.0
-	halo_at = Vector4(goal.x - left.x, goal.y - left.y, lerpf(main.BALL, halo_big.x, g) + over, lerpf(main.BALL, halo_big.y, g) + over)
+	halo_at = Vector4(c.x, c.y, lerpf(main.BALL, halo_big.x, g) + over, lerpf(main.BALL, halo_big.y, g) + over)
 	halo_r = lerpf(main.BALL, halo_big.z, g) + over
 
 func draw_halo(from: Vector4, from_r: float) -> void:
+	# Looking back from a frame that is popping open can end up below nothing.
+	from.z = maxf(from.z, 1.0)
+	from.w = maxf(from.w, 1.0)
+	from_r = clampf(from_r, 0.0, minf(from.z, from.w))
 	var a := Rect2(from.x - from.z, from.y - from.w, from.z * 2, from.w * 2)
 	var b := Rect2(halo_at.x - halo_at.z, halo_at.y - halo_at.w, halo_at.z * 2, halo_at.w * 2)
 	var r := a.merge(b).grow(7)
