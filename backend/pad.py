@@ -27,11 +27,11 @@ STEAM_VIRTUAL = "28de:11ff"
 # and ">" kinds right. The left one is heavier and needs a little longer to be felt.
 # kind: (left motor, right motor, milliseconds, times, milliseconds to wait before each)
 # "push" is for LB/RB and the d-pad: pressing those jolts the hand, so it is strong and comes after the jolt.
-RUMBLE = {"move": (.3, .45, 17, 1, 0), "move<": (.95, 0, 30, 1, 0), "move>": (0, 1.05, 31, 1, 0),
-          "push": (.8, .8, 40, 1, 35), "push<": (1.2, 0, 55, 1, 35), "push>": (0, 1.2, 61, 1, 35),
-          "edge": (.8, .8, 45, 1, 30), "edge<": (1.2, 0, 60, 1, 30), "edge>": (0, 1.2, 67, 1, 30),
-          "ok": (0, 1.0, 26, 1, 0), "back": (0, .78, 22, 1, 0), "note": (0, .7, 22, 2, 70), "mode": (.7, 0, 28, 2, 70),
-          "press": (0, 1.0, 24, 1, 0), "release": (0, .67, 17, 1, 0), "scroll": (0, .47, 13, 1, 0),
+RUMBLE = {"move": (.3, .45, 17, 1, 0), "move<": (.95, 0, 30, 1, 0), "move>": (0, 1.05, 26, 1, 0),
+          "push": (.8, .8, 40, 1, 35), "push<": (1.2, 0, 55, 1, 35), "push>": (0, 1.2, 50, 1, 35),
+          "edge": (.8, .8, 45, 1, 30), "edge<": (1.2, 0, 60, 1, 30), "edge>": (0, 1.2, 55, 1, 30),
+          "ok": (0, .9, 24, 1, 0), "back": (0, .7, 20, 1, 0), "note": (0, .7, 22, 2, 70), "mode": (.7, 0, 28, 2, 70),
+          "press": (0, .9, 22, 1, 0), "release": (0, .6, 16, 1, 0), "scroll": (0, .42, 12, 1, 0),
           "tick": (.42, 0, 16, 1, 0), "rim": (.95, 0, 34, 1, 0)}
 FINE = ("tick", "scroll")    # these come in rows and give way to everything else
 TICK, NOTCH = 110, 120       # pixels of travel per tick, wheel units per scroll tick
