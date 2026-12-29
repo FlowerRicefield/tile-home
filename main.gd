@@ -1,6 +1,7 @@
 extends Control
 # Tile Home: a console-style home screen for the Linux desktop.
 
+const FLY := 0.32            # seconds a tile takes to become an app, and back
 const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
 const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
 const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
@@ -73,6 +74,8 @@ var players := {}
 var pending := {}
 var quiet := true
 var pad_side := ""          # "<" or ">": the hand that should feel the current move
+var idle_n := 0
+var stage_full := false
 var pad_push := false       # the move comes from a button (d-pad, LB/RB), not the stick
 var cursor_on := false       # the pad is driving the mouse pointer (backend/pad.py)
 var task_focus := ""         # window to select when the open-apps page appears
@@ -234,7 +237,7 @@ func _notification(what: int) -> void:
 			poll()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		active = false
-		OS.low_processor_usage_mode_sleep_usec = 30000 if page == "stage" else 100000
+		idle_rate()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		get_tree().quit()
 
@@ -714,8 +717,12 @@ func switch_to(id: String) -> void:
 				return
 			open_stage(w.app, w.title, id)
 			stage_id = id
-			await get_tree().create_timer(0.24).timeout
+			# The window joins while the card is still growing; a pair waits for its places.
+			var wait := 0.05 if split.is_empty() else 0.2
+			await get_tree().create_timer(wait).timeout
 			if page == "stage" and stage_id == id:
+				tell(">", card.get_global_rect(), FLY - wait)
+				await get_tree().process_frame
 				cmd("activate:" + id)
 			return
 
@@ -1194,8 +1201,10 @@ func on_shell(e: Dictionary) -> void:
 			card.sub = ""
 			card.queue_redraw()
 			sync_split()
+			stage_full = e.full
 			if not active:
-				OS.low_processor_usage_mode_sleep_usec = 100000 if e.full else 30000
+				idle_rate()
+			tell("<", home_rect(tile_of(a)), FLY)
 			fill_dock()
 			refresh_windows()
 		"layout":
@@ -1295,6 +1304,31 @@ func place(c: Item, r: Rect2) -> void:
 
 func card_rect(r: Rect2) -> void:
 	place(card, r)
+
+func tell(sign: String, r: Rect2, sec: float) -> void:
+	# The KWin effect reads this to move the app's window along with our card (effect/).
+	DisplayServer.window_set_title("Tile Home %s%.4f,%.4f,%.4f,%.4f,%d" % [sign, r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y, int(sec * 1000)])
+
+func tile_of(a: Dictionary) -> Item:
+	for t in tiles:
+		if t.data.get("id", "") == a.get("id", "-"):
+			return t
+	return null
+
+func home_rect(target: Item) -> Rect2:
+	# Where the tile will be once the row has finished scrolling.
+	if not target:
+		return Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
+	return Rect2(clampf(row.position.x + target.position.x, MARGIN, size.x - MARGIN - TILE), row.position.y, TILE, TILE)
+
+func idle_rate() -> void:
+	# Behind an app there is little to draw, but let a running animation finish smoothly.
+	OS.low_processor_usage_mode_sleep_usec = 6900
+	idle_n += 1
+	var n := idle_n
+	await get_tree().create_timer(0.5).timeout
+	if n == idle_n and not active:
+		OS.low_processor_usage_mode_sleep_usec = 30000 if page == "stage" and not stage_full else 100000
 
 func fly(tw: Tween, c: Item, from: Rect2, to: Rect2, time: float) -> void:
 	place(c, from)
@@ -1519,7 +1553,7 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 	if slot >= 0:
 		to = arr_rect(split.rects[slot])
 	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	fly(stage_tween, card, from, to, 0.24)
+	fly(stage_tween, card, from, to, FLY)
 	if slot >= 0 and pair[1 - slot]:
 		place(pair[1 - slot], arr_rect(split.rects[1 - slot]))
 		pair[1 - slot].modulate.a = 0
@@ -1530,7 +1564,7 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 		old.visible = page != "stage" and pages[page] == old
 		old.modulate.a = 1)
 	# go() may kill the tween, so the page is made usable again independently.
-	get_tree().create_timer(0.3).timeout.connect(func():
+	get_tree().create_timer(FLY + 0.05).timeout.connect(func():
 		old.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 		if page == "stage":
 			old.visible = false
@@ -1566,28 +1600,22 @@ func leave_stage(returning := true) -> void:
 	came_from = ""
 	pages[dest].focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 	go(dest)
+	DisplayServer.window_set_title("Tile Home")
 	stage_id = ""
 	pages.stage.visible = true
 	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	for l in leaving:
 		var c: Item = l[0]
-		var target: Item
-		for t in (tiles if dest == "home" else []):
-			if t.data.get("id", "") == c.data.app.get("id", "-"):
-				target = t
+		var target: Item = tile_of(c.data.app) if dest == "home" else null
 		if target:
 			quiet = true
 			target.grab_focus()
 		c.sub = ""
 		c.modulate.a = 1
-		# Aim at where the tile will be once the row has finished scrolling.
-		var to := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
-		if target:
-			var x := clampf(row.position.x + target.position.x, MARGIN, size.x - MARGIN - TILE)
-			to = Rect2(x, row.position.y, TILE, TILE)
-		fly(stage_tween, c, l[1], to, 0.26)
+		var to := home_rect(target)
+		fly(stage_tween, c, l[1], to, FLY)
 		if not target:
-			stage_tween.tween_property(c, "modulate:a", 0.0, 0.26)
+			stage_tween.tween_property(c, "modulate:a", 0.0, FLY)
 	stage_tween.tween_property(dock, "modulate:a", 0.0, 0.15)
 	stage_tween.chain().tween_callback(func():
 		pages.stage.visible = page == "stage"
