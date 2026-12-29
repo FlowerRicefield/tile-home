@@ -38,11 +38,11 @@ var hints: Control
 var tab := 0
 var tab_items: Array[Item] = []
 var grid: GridContainer
-var grid_scroll: ScrollContainer
+var grid_scroll: Glide
 var cats: Array[Item] = []
 var cat := 0
 var rows: VBoxContainer
-var rows_scroll: ScrollContainer
+var rows_scroll: Glide
 var icon_queue := []
 var tex_cache := {}
 # The "stage" is where an app window sits inside Tile Home.
@@ -79,6 +79,7 @@ var pending := {}
 var quiet := true
 var pad_side := ""          # "<" or ">": the hand that should feel the current move
 var idle_n := 0
+var by_pointer := false      # the focus is moving because the mouse passed over something
 var row_blur: ColorRect      # covers the tiles while they scroll
 var row_blur_tween: Tween
 var dividing := false
@@ -102,7 +103,7 @@ var hint_hits := []
 var subs := []                # open detail pages: [title, builder]
 var windows := []             # open windows, each with its matching app
 var tasks: GridContainer
-var tasks_scroll: ScrollContainer
+var tasks_scroll: Glide
 var tasks_empty: Label
 var active_at := 0
 var gen := 0                  # bumps when the rows are rebuilt; stale replies are dropped
@@ -447,19 +448,17 @@ func on_focus(it: Item) -> void:
 		ensure(rows_scroll, it)
 	hints.queue_redraw()
 
-func ensure(s: ScrollContainer, it: Control) -> void:
+func ensure(s: Glide, it: Control) -> void:
+	var pointed := by_pointer
 	await get_tree().process_frame
-	if not is_instance_valid(it):
+	if not is_instance_valid(it) or (pointed and s.wheeling):
 		return
-	var y := it.global_position.y - s.global_position.y
-	var t := s.scroll_vertical
+	# Where it will be once the list has arrived.
+	var y := it.global_position.y - s.global_position.y + s.scroll_vertical - s.goal
 	if y < 30:
-		t += int(y - 30)
+		s.send(s.goal + y - 30)
 	elif y + it.size.y > s.size.y - 30:
-		t += int(y + it.size.y - s.size.y + 30)
-	else:
-		return
-	create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT).tween_property(s, "scroll_vertical", t, 0.15)
+		s.send(s.goal + y + it.size.y - s.size.y + 30)
 
 func scroll_row(it: Item) -> void:
 	var x := row.position.x
@@ -584,9 +583,8 @@ func layout() -> void:
 			n.position = Vector2(x, size.y * 0.735)
 			x += w
 
-func make_scroll(parent: Control, l: float, t: float, r: float, b: float) -> ScrollContainer:
-	var s := ScrollContainer.new()
-	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+func make_scroll(parent: Control, l: float, t: float, r: float, b: float) -> Glide:
+	var s := Glide.new()
 	s.set_anchors_preset(PRESET_FULL_RECT)
 	s.offset_left = l
 	s.offset_top = t

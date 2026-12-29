@@ -131,7 +131,9 @@ func _gui_input(e: InputEvent) -> void:
 		return
 	if e is InputEventMouseMotion:
 		if focus_mode != FOCUS_NONE and not has_focus() and e.relative != Vector2.ZERO:
+			main.by_pointer = true
 			grab_focus()
+			main.by_pointer = false
 		if dragging:
 			_drag(e.position.x)
 	elif e is InputEventMouseButton:

@@ -68,6 +68,8 @@ for a in sys.argv[1:]:
         req(4, 2, struct.pack("<II", 0x110, 0))
     elif a in ("press", "release"):
         req(4, 2, struct.pack("<II", 0x110, 1 if a == "press" else 0))
+    elif a.startswith("wheel:"):         # notches, down is positive
+        req(4, 3, struct.pack("<Ii", 0, int(float(a[6:]) * 256)))
     elif a.startswith("wait:"):
         time.sleep(float(a[5:]))
     elif a.startswith("shot:"):

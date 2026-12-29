@@ -6,7 +6,7 @@ var m                         # Main
 var photos := false
 var root: Control
 var tab_box: HBoxContainer
-var scroll: ScrollContainer
+var scroll: Glide
 var grid: GridContainer
 var empty: Label
 var tabs := []                # [{name, path}] or [{name, album}]
