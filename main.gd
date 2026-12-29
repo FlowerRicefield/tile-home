@@ -585,6 +585,7 @@ func layout() -> void:
 
 func make_scroll(parent: Control, l: float, t: float, r: float, b: float) -> Glide:
 	var s := Glide.new()
+	s.shutter = shutter
 	s.set_anchors_preset(PRESET_FULL_RECT)
 	s.offset_left = l
 	s.offset_top = t

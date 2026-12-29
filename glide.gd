@@ -10,9 +10,30 @@ var goal := 0.0
 var at := 0.0               # exact position; scroll_vertical is whole pixels
 var shown := 0
 var wheeling := false       # moved by the wheel: the pointer must not pull it back
+var shutter := Callable()   # seconds of movement to smear over; see main.gd
+var veil: ColorRect         # motion blur on top of the list
 
 func _ready() -> void:
 	horizontal_scroll_mode = SCROLL_MODE_DISABLED
+	veil = ColorRect.new()
+	veil.mouse_filter = MOUSE_FILTER_IGNORE
+	veil.visible = false
+	veil.z_index = 2            # the focused item is at 1
+	veil.material = ShaderMaterial.new()
+	veil.material.shader = preload("res://glide.gdshader")
+	get_parent().add_child.call_deferred(veil)
+
+func smear(speed: float) -> void:
+	var long := minf(absf(speed) * (shutter.call() if shutter.is_valid() else 0.0), size.y / 5)
+	veil.visible = long >= 1.0
+	if not veil.visible:
+		return
+	var bar := get_v_scroll_bar()
+	veil.position = position
+	veil.size = size - Vector2(bar.size.x if bar.visible else 0.0, 0)
+	var tall := get_viewport_rect().size.y
+	veil.material.set_shader_parameter("amount", long / tall)
+	veil.material.set_shader_parameter("span", size.y / tall)
 
 func send(to: float) -> void:
 	_sync()
@@ -48,7 +69,10 @@ func _process(dt: float) -> void:
 	_sync()
 	if at == goal:
 		wheeling = false
+		if veil.visible:
+			veil.visible = false
 		return
+	var was := at
 	at = lerpf(goal, at, exp(-PULL * minf(dt, 0.034)))
 	if absf(goal - at) < 0.5:
 		at = goal
@@ -57,3 +81,4 @@ func _process(dt: float) -> void:
 	if shown != roundi(at):     # the list got shorter meanwhile
 		at = shown
 		goal = at
+	smear((at - was) / clampf(dt, 0.0001, 0.034))

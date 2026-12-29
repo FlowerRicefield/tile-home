@@ -50,7 +50,7 @@
 
 - `effect/` のKWinエフェクトがアプリの画面を動かし、`main.gd` のカード (`fly`) と同じ曲線・同じ時間 (`FLY`) で重ねる。
 - 位置はTile Homeのウィンドウ名で渡す: `Tile Home >x,y,w,h,ms`（開くとき: カードの今の位置と残り時間）、`Tile Home <…`（戻り先のタイル）。値は画面に対する割合。
-- 動きのぼかし: `effect/contents/shaders/motion*.frag`（アプリの画面）、`motion.gdshader`（カード）、`row.gdshader`（タイルの列）。ぼけの長さ = 速さ × シャッターの時間。時間はウィンドウ名の最後の値（ミリ秒）で渡す（設定 → ホーム画面、`blur`）。幅をドラッグしている間はかけない。
+- 動きのぼかし: `effect/contents/shaders/motion*.frag`（アプリの画面）、`motion.gdshader`（カード）、`row.gdshader`（タイルの列）、`glide.gdshader`（縦スクロール。`glide.gd` が毎コマの速さから長さを決める）。ぼけの長さ = 速さ × シャッターの時間。時間はウィンドウ名の最後の値（ミリ秒）で渡す（設定 → ホーム画面、`blur`）。幅をドラッグしている間はかけない。
 - 新しいアプリは、枠の大きさで描き直すまで（最長0.6秒）見せない。
 
 ## 幅の調整・トレイ・共有
