@@ -72,6 +72,13 @@ var pad_t := 0.0
 var players := {}
 var pending := {}
 var quiet := true
+var sandbox := ""
+var lib := {}                # page name -> Library
+var thumb_queue := []        # [item, path] waiting for a thumbnail
+var thumb_jobs := 0
+var came_from := ""          # page to return to when a file's app is closed
+var toast_box: Control
+var quick_hit := Rect2()
 var hint_hits := []
 var subs := []                # open detail pages: [title, builder]
 var windows := []             # open windows, each with its matching app
@@ -87,7 +94,9 @@ func _ready() -> void:
 	backend = OS.get_environment("TILE_HOME_BACKEND")
 	if backend == "":
 		backend = ProjectSettings.globalize_path("res://backend/th.py")
-	var base := OS.get_environment("HOME") + "/.config/tile-home"
+	# Test sandbox: own config, and a pad in someone's hands must not drive it.
+	sandbox = OS.get_environment("TILE_HOME_FILES")
+	var base := (sandbox if sandbox != "" else OS.get_environment("HOME")) + "/.config/tile-home"
 	DirAccess.make_dir_recursive_absolute(base)
 	cfg_path = base + "/config.json"
 	if FileAccess.file_exists(cfg_path):
@@ -112,7 +121,7 @@ func _ready() -> void:
 		add_child(c)
 	top.draw.connect(draw_top)
 	hints.draw.connect(draw_hints)
-	for p in ["home", "apps", "tasks", "settings", "stage"]:
+	for p in ["home", "apps", "tasks", "settings", "files", "photos", "stage"]:
 		var c := Control.new()
 		c.set_anchors_preset(PRESET_FULL_RECT)
 		c.mouse_filter = MOUSE_FILTER_IGNORE
@@ -130,6 +139,9 @@ func _ready() -> void:
 		build_home()
 		build_apps()
 		build_tasks()
+		for k in ["files", "photos"]:
+			lib[k] = Library.new(self, k == "photos", pages[k])
+			add_child(lib[k])
 		build_stage()
 		start_shell()
 		build_settings()
@@ -233,7 +245,7 @@ func act(a: String) -> void:
 func _input(e: InputEvent) -> void:
 	if e is InputEventJoypadButton:
 		get_viewport().set_input_as_handled()
-		if not Input.is_joy_known(e.device):
+		if sandbox != "" or not Input.is_joy_known(e.device):
 			return
 		if e.pressed and e.button_index == JOY_BUTTON_GUIDE:
 			if active:
@@ -250,13 +262,20 @@ func _input(e: InputEvent) -> void:
 			ok: act("ui_accept")
 			no: back()
 			JOY_BUTTON_X, JOY_BUTTON_START: options()
+			JOY_BUTTON_Y: sort_files()
 			JOY_BUTTON_LEFT_SHOULDER: switch_tab(-1)
 			JOY_BUTTON_RIGHT_SHOULDER: switch_tab(1)
+	elif e is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit:
+		# Typing a name: only Esc is ours (unless the input method is using it).
+		if e.pressed and e.keycode == KEY_ESCAPE:
+			back()
+			get_viewport().set_input_as_handled()
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.keycode:
 			KEY_ESCAPE, KEY_BACKSPACE: back()
 			KEY_MENU, KEY_X: options()
 			KEY_HOME: go("home")
+			KEY_S when e.get_modifiers_mask() == 0: sort_files()
 			KEY_PAGEUP, KEY_Q: switch_tab(-1)
 			KEY_PAGEDOWN, KEY_E: switch_tab(1)
 			_: return
@@ -277,7 +296,13 @@ func _input(e: InputEvent) -> void:
 			tiles[clampi(i, 0, tiles.size() - 1)].grab_focus()
 			get_viewport().set_input_as_handled()
 
+func sort_files() -> void:
+	if page == "files" and not overlay:
+		lib.files.toggle_order()
+
 func hint_at(p: Vector2) -> Callable:
+	if top.visible and quick_hit.has_point(p):
+		return cmd.bind("quick")
 	if not hints.visible:
 		return Callable()
 	for h in hint_hits:
@@ -286,6 +311,7 @@ func hint_at(p: Vector2) -> Callable:
 	return Callable()
 
 func _process(dt: float) -> void:
+	pump_thumbs()
 	for _i in 4:
 		if icon_queue.is_empty():
 			break
@@ -298,7 +324,7 @@ func _process(dt: float) -> void:
 	var d := Vector2i.ZERO
 	for j in Input.get_connected_joypads():
 		# Virtual mice (e.g. Sunshine's) can show up as unmapped joypads.
-		if not Input.is_joy_known(j):
+		if sandbox != "" or not Input.is_joy_known(j):
 			continue
 		var x := Input.get_joy_axis(j, JOY_AXIS_LEFT_X)
 		var y := Input.get_joy_axis(j, JOY_AXIS_LEFT_Y)
@@ -339,14 +365,18 @@ func back() -> void:
 	elif page == "settings" and not get_viewport().gui_get_focus_owner() in cats:
 		sound("back")
 		cats[cat].grab_focus()
+	elif lib.has(page) and lib[page].up():
+		sound("back")
 	elif page != "home":
 		sound("back")
 		go("home")
 
 func options() -> void:
 	var f := get_viewport().gui_get_focus_owner()
-	if f is Item and not overlay:
+	if f is Item and (not overlay or overlay.name == "Viewer"):
 		f.options.emit()
+	elif not overlay and page == "files":
+		lib.files.page_menu()
 
 func on_focus(it: Item) -> void:
 	if not quiet:
@@ -366,6 +396,8 @@ func on_focus(it: Item) -> void:
 			t.focus_neighbor_bottom = t.get_path_to(it)
 	elif it.kind == "task":
 		ensure(tasks_scroll, it)
+	elif it.kind == "file":
+		lib[page].focused(it)
 	elif it.kind == "cell":
 		ensure(grid_scroll, it)
 	elif it.kind == "cat":
@@ -426,6 +458,9 @@ func go(p: String) -> void:
 		get_viewport().gui_release_focus()
 		fill_tasks()
 		refresh_windows()
+	elif lib.has(p):
+		get_viewport().gui_release_focus()
+		lib[p].enter()
 	elif p == "apps":
 		if grid.get_child_count():
 			grid.get_child(0).grab_focus()
@@ -460,7 +495,7 @@ func build_home() -> void:
 	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
 	more.pressed.connect(go.bind("apps"))
 	add_tile(more)
-	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", open.bind("~")], ["写真", "photo", open.bind(OS.get_system_dir(OS.SYSTEM_DIR_PICTURES))], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
+	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", go.bind("files")], ["写真", "photo", go.bind("photos")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
 		var i := Item.new(self, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])
@@ -673,6 +708,9 @@ func close_windows(ids: Array) -> void:
 		cmd("close:" + id)
 
 func switch_tab(d: int) -> void:
+	if lib.has(page) and not overlay:
+		lib[page].switch_tab(d)
+		return
 	if page != "apps" or overlay:
 		return
 	tab = posmod(tab + d, TABS.size())
@@ -1134,12 +1172,17 @@ func on_shell(e: Dictionary) -> void:
 				fill_dock()
 			elif split.is_empty():
 				drop_pair()
+		"settings":
+			if page == "stage":
+				leave_stage(false)
+			cat = 1
+			go("settings")
 		"home":
 			if page == "stage":
-				leave_stage()
+				leave_stage(e.get("closed", false))
 		"again":
 			if page == "stage":
-				leave_stage()
+				leave_stage(false)
 			else:
 				go("home" if page == "tasks" else "tasks")
 		"list":
@@ -1160,7 +1203,7 @@ func build_stage() -> void:
 		var w := Item.BOLD.get_string_size(clock, 0, -1, 30).x
 		say(dock, Item.BOLD, clock, Vector2(size.x - 32 - w, size.y - 31), 30, col.text)
 		if not split.is_empty() and not split.pending:
-			say(dock, Item.REG, "Shift+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 590, size.y - 34), 20, col.sub))
+			say(dock, Item.REG, "Shift+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 668, size.y - 34), 20, col.sub))
 	pages.stage.add_child(dock)
 	mark = Control.new()
 	mark.set_anchors_preset(PRESET_FULL_RECT)
@@ -1361,7 +1404,7 @@ func open_beside(a: Dictionary, title: String, id: String) -> void:
 		return
 	var f := get_viewport().gui_get_focus_owner()
 	var from := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
-	if f is Item and f.kind in ["tile", "cell", "task"]:
+	if f is Item and f.kind in ["tile", "cell", "task", "file"]:
 		from = f.get_global_rect()
 	var old: Control = pages[page]
 	drop_pair()
@@ -1401,7 +1444,7 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 	# The pressed tile grows into the place where the app will appear.
 	var f := get_viewport().gui_get_focus_owner()
 	var from := Rect2(size / 2 - Vector2(180, 180), Vector2(360, 360))
-	if f is Item and f.kind in ["tile", "cell", "task"]:
+	if f is Item and f.kind in ["tile", "cell", "task", "file"]:
 		from = f.get_global_rect()
 	var old: Control = pages[page]
 	stage_n += 1
@@ -1439,7 +1482,7 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 			old.visible = false
 		old.modulate.a = 1)
 
-func leave_stage() -> void:
+func leave_stage(returning := true) -> void:
 	# Each app on stage shrinks back into its tile.
 	stage_n += 1
 	want_split = false
@@ -1465,15 +1508,17 @@ func leave_stage() -> void:
 					leaving.append([pair[i], slot_rect(i)])
 	close_picker()
 	mark.visible = false
-	pages.home.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
-	go("home")
+	var dest := came_from if returning and came_from != "" else "home"
+	came_from = ""
+	pages[dest].focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+	go(dest)
 	stage_id = ""
 	pages.stage.visible = true
 	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	for l in leaving:
 		var c: Item = l[0]
 		var target: Item
-		for t in tiles:
+		for t in (tiles if dest == "home" else []):
 			if t.data.get("id", "") == c.data.app.get("id", "-"):
 				target = t
 		if target:
@@ -1511,11 +1556,12 @@ func fill_dock() -> void:
 		dock_items.append(i)
 		return i
 	add.call(x, "ホーム", "home", 160.0, func():
+		came_from = ""
 		if stage_id == "": leave_stage()
 		else: cmd("home"))
 	x += 190
 	var two := not split.is_empty()
-	var right := size.x - (640 if two else 514)
+	var right := size.x - (718 if two else 592)
 	var order := windows
 	if two:
 		# The pair comes first, left app on the left.
@@ -1532,6 +1578,7 @@ func fill_dock() -> void:
 				pill_drag = [w.id, get_viewport().get_mouse_position().x]
 			if w.id == stage_id:
 				return
+			came_from = ""
 			if ctrl and not two and stage_id != "":
 				choosing = true
 				cmd("split")
@@ -1545,12 +1592,121 @@ func fill_dock() -> void:
 			set_icon(i, w.app)
 		x += wide + 10
 	if two:
-		add.call(size.x - 340, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
+		add.call(size.x - 418, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
 	elif stage_id != "":
-		add.call(size.x - 494, "2つ並べる", "split", 210.0, func(): cmd("split"))
-		add.call(size.x - 274, "", "max", 68.0, func(): cmd("max"))
-		add.call(size.x - 200, "", "close", 68.0, func(): cmd("close:" + stage_id))
+		add.call(size.x - 572, "2つ並べる", "split", 210.0, func(): cmd("split"))
+		add.call(size.x - 352, "", "max", 68.0, func(): cmd("max"))
+		add.call(size.x - 278, "", "close", 68.0, func(): cmd("close:" + stage_id))
+	add.call(size.x - 200, "", "mute" if stat.get("muted", false) else "sound", 68.0, func(): cmd("quick"))
 	dock.queue_redraw()
+
+func open_file(e: Dictionary) -> void:
+	var from := page
+	var icon: String = lib.files.icons.get(e.kind, "")
+	var f := get_viewport().gui_get_focus_owner()
+	var pic: Texture2D = f.thumb if f is Item and f.kind == "file" else null
+	open_stage({id = "file", name = e.name, kind = "app", icon = icon}, e.name)
+	if pic:
+		card.set_cover(pic)
+	came_from = from
+	var n := stage_n
+	var opener := []
+	api(["open-file", e.id], func(d): opener.append(d.get("app", "")))
+	await get_tree().create_timer(1.4).timeout
+	if n != stage_n or stage_id != "" or page != "stage":
+		return
+	card.sub = "開いています…"
+	card.queue_redraw()
+	# An app that was already open shows the file there without coming forward itself.
+	var ids := windows_of(opener[0]) if opener.size() else []
+	if ids.size():
+		cmd("activate:" + ids[0])
+	await get_tree().create_timer(12.0).timeout
+	if n == stage_n and stage_id == "" and page == "stage":
+		leave_stage()
+		toast("開けませんでした")
+
+func toast(t: String) -> void:
+	if toast_box:
+		toast_box.queue_free()
+	var w := minf(Item.BOLD.get_string_size(t, 0, -1, 26).x + 80, size.x - 200)
+	var b := Item.new(self, "toast", t)
+	toast_box = b
+	b.focus_mode = FOCUS_NONE
+	b.mouse_filter = MOUSE_FILTER_IGNORE
+	b.z_index = 50
+	b.size = Vector2(w, 72)
+	b.position = Vector2((size.x - w) / 2, size.y - 180)
+	b.modulate.a = 0
+	add_child(b)
+	var tw := b.create_tween()
+	tw.tween_property(b, "modulate:a", 1.0, 0.15)
+	tw.tween_interval(3.5)
+	tw.tween_property(b, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(b.queue_free)
+	tw.finished.connect(func(): if toast_box == b: toast_box = null)
+
+func ask(t: String, value: String, done: Callable) -> void:
+	# A dialog with one text field; Enter confirms.
+	var e := LineEdit.new()
+	var ok := func():
+		var v := e.text.strip_edges()
+		close_overlay()
+		if v != "" and v != value or v != "" and t.begins_with("フォルダー"):
+			done.call(v)
+	dialog(t, [["", Callable(), false], ["決定", func(): pass, false], ["やめる", Callable(), false]])
+	var p: Control = overlay.get_meta("panel")
+	var slots := p.get_children().filter(func(c): return c is Item)
+	e.position = slots[0].position
+	e.size = slots[0].size
+	slots[0].free()
+	for c in slots[1].pressed.get_connections():
+		slots[1].pressed.disconnect(c.callable)
+	slots[1].pressed.connect(ok)
+	e.text = value
+	e.add_theme_font_size_override("font_size", 28)
+	e.add_theme_color_override("font_color", col.text)
+	e.add_theme_color_override("caret_color", col.accent)
+	var s := StyleBoxFlat.new()
+	s.bg_color = col.card
+	s.border_color = col.accent
+	s.set_border_width_all(4)
+	s.set_corner_radius_all(18)
+	s.content_margin_left = 24
+	s.content_margin_right = 24
+	e.add_theme_stylebox_override("normal", s)
+	e.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	e.text_submitted.connect(func(_t): ok.call())
+	p.add_child(e)
+	e.grab_focus()
+	var dot := value.rfind(".")
+	e.select(0, dot if dot > 0 else -1)
+	e.caret_column = dot if dot > 0 else value.length()
+
+func want_thumb(it: Item, path: String) -> void:
+	thumb_queue.append([it, path])
+
+func pump_thumbs() -> void:
+	# Two helpers at a time, a few files each, so the first ones show up quickly.
+	while thumb_jobs < 2 and thumb_queue.size():
+		var batch := []
+		while batch.size() < 6 and thumb_queue.size():
+			var q: Array = thumb_queue.pop_front()
+			if is_instance_valid(q[0]):
+				batch.append(q)
+		if batch.is_empty():
+			return
+		thumb_jobs += 1
+		api(["scaled", 480, 360] + batch.map(func(q): return q[1]), func(d):
+			thumb_jobs -= 1
+			for q in batch:
+				icon_queue.append([q[0], {thumb = d.get("files", {}).get(q[1], "")}]))
+
+func load_pic(path: String) -> Texture2D:
+	# Not kept in tex_cache: there can be thousands.
+	var t := load_tex(path)
+	tex_cache.erase(path)
+	return t
 
 func open(target: String) -> void:
 	api(["open", target])
@@ -1605,6 +1761,9 @@ func show_overlay(n: String) -> void:
 	if overlay:
 		close_overlay()
 	overlay_back = get_viewport().gui_get_focus_owner()
+	if toast_box:
+		toast_box.queue_free()
+		toast_box = null
 	pages[page].focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
 	overlay = ColorRect.new()
 	overlay.name = n
@@ -1645,6 +1804,7 @@ func dialog(t: String, buttons: Array) -> void:
 	l.position = Vector2(40, 40)
 	l.size = Vector2(640, 50)
 	overlay.set_meta("label", l)
+	overlay.set_meta("panel", p)
 	p.add_child(l)
 	var y := 120.0
 	var first: Item
@@ -1690,6 +1850,11 @@ func load_tex(path: String) -> Texture2D:
 	return tex_cache[path]
 
 func set_icon(it: Item, a: Dictionary) -> void:
+	if a.has("thumb"):
+		var pic := load_pic(a.thumb)
+		if pic:
+			it.set_thumb(pic, it.data.kind == "video")
+		return
 	if a.kind == "steam":
 		var im: Dictionary = a.images
 		if it.kind in ["tile", "card"]:
@@ -1736,7 +1901,7 @@ func draw_top() -> void:
 		say(top, Item.BOLD, i, Vector2(MARGIN + 36 - w / 2, 97), 36, Color.WHITE)
 		say(top, Item.REG, user, Vector2(MARGIN + 94, 94), 28, col.text)
 	else:
-		say(top, Item.BOLD, {settings = "設定", apps = "すべてのアプリ", tasks = "開いているアプリ"}[page], Vector2(MARGIN, 98), 40, col.text)
+		say(top, Item.BOLD, {settings = "設定", apps = "すべてのアプリ", tasks = "開いているアプリ"}.get(page, lib[page].title() if lib.has(page) else ""), Vector2(MARGIN, 98), 40, col.text)
 		top.draw_line(Vector2(MARGIN - 40, 134), Vector2(size.x - MARGIN + 40, 134), col.line, 2)
 	var n := Time.get_datetime_dict_from_system()
 	var clock := "%d:%02d" % [n.hour, n.minute]
@@ -1753,6 +1918,7 @@ func draw_top() -> void:
 	top.draw_texture_rect(Icons.tex(ni), Rect2(x, 66, 38, 38), false, col.text)
 	x -= 54
 	top.draw_texture_rect(Icons.tex("mute" if stat.muted else "sound"), Rect2(x, 66, 38, 38), false, col.text)
+	quick_hit = Rect2(x - 14, 50, 118, 70)
 
 func draw_hints() -> void:
 	var y := size.y - 74
@@ -1764,11 +1930,13 @@ func draw_hints() -> void:
 	var f := get_viewport().gui_get_focus_owner()
 	if f is Item and f.data.has("id"):
 		h.append(["X", "メニュー", options])
-		if windows.size() and not pad:
+		if windows.size() and not pad and not lib.has(page):
 			h.append(["Ctrl + Enter", "並べて開く", func():
 				ctrl_next = true
 				act("ui_accept")])
-	if page == "apps":
+	if page == "files":
+		h.append(["Y" if pad else "S", "名前順にする" if lib.files.newest else "新しい順にする", sort_files])
+	if page == "apps" or lib.has(page):
 		h.append(["LR" if pad else "Q / E", "種類を切りかえ", switch_tab.bind(1)])
 	var x := size.x - MARGIN
 	h.reverse()
@@ -1790,7 +1958,7 @@ func draw_hints() -> void:
 
 func has_pad() -> bool:
 	for j in Input.get_connected_joypads():
-		if Input.is_joy_known(j):
+		if sandbox == "" and Input.is_joy_known(j):
 			return true
 	return false
 

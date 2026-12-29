@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 
+import files
 import wm
 
 HOME = os.path.expanduser("~")
@@ -327,6 +328,8 @@ def list_steam():
 
 
 def launch_steam(appid):
+    if os.environ.get("TILE_HOME_FILES"):   # test sandbox
+        return {"ok": False}
     url = f"steam://rungameid/{appid}"
     if os.path.isdir(os.path.join(HOME, ".var/app/com.valvesoftware.Steam")):
         spawn(["flatpak", "run", "com.valvesoftware.Steam", url])
@@ -456,6 +459,8 @@ def sysinfo():
 
 
 def power(action):
+    if os.environ.get("TILE_HOME_FILES"):   # test sandbox
+        return {"ok": False}
     kde = "kde" in current_desktops()
     if action == "lock":
         run(["loginctl", "lock-session"])
@@ -571,6 +576,92 @@ def audio_detail():
             streams.append({"index": s["index"], "name": name, "media": p.get("media.name", ""),
                             "volume": min(100, pct(s["volume"]))})
     return {"sources": src, "streams": streams}
+
+
+def sink_label(s):
+    """Short names a person would use instead of the driver's description."""
+    d = s.get("description") or s.get("name") or ""
+    port = next((p for p in s.get("ports", []) if p.get("name") == s.get("active_port")), {})
+    screen = re.search(r"\[([^\]]+)\]\s*$", d)
+    if "hdmi" in s.get("name", "") or port.get("type") == "HDMI":
+        return ("モニター（%s）" % screen.group(1) if screen else "モニター"), "monitor"
+    short = re.sub(r"\s*(アナログ|デジタル)?(ステレオ|サラウンド|モノ).*$|\s*(Analog|Digital) Stereo.*$", "", d).strip() or d
+    if "iec958" in s.get("name", ""):
+        short += "（デジタル）"
+    kind = port.get("type", "")
+    head = kind in ("Headphones", "Headset") or re.search(r"head|bluez|lightspeed|wireless", d + s.get("name", ""), re.I)
+    return short, "headphones" if head else "speaker"
+
+
+_apps = None
+
+
+def stream_app(p):
+    """(name, icon) of the application behind a sound stream."""
+    global _apps
+    if _apps is None:
+        _apps = list_apps()
+    keys = [str(p.get(k) or "").lower() for k in ("pipewire.access.portal.app_id", "application.id",
+                                                  "application.process.binary", "application.name")]
+    for k in filter(None, keys):
+        for a in _apps:
+            did = a["id"].lower().removesuffix(".desktop")
+            if k in (did, a["wmclass"].lower(), a["name"].lower()) or did.endswith("." + k):
+                return a["name"], a["icon"]
+    return p.get("application.name") or p.get("media.name") or "?", ""
+
+
+def quick(full=True):
+    """State for the quick settings panel; the slow parts only when it opens."""
+    vol, muted = get_volume()
+    default = run(["pactl", "get-default-sink"])
+    sinks = []
+    for s in pactl_json("sinks"):
+        label, icon = sink_label(s)
+        sinks.append({"name": s["name"], "label": label, "icon": icon, "on": s["name"] == default})
+    streams = []
+    for s in pactl_json("sink-inputs"):
+        p = s.get("properties", {})
+        if p.get("application.name") == "Tile Home" or p.get("media.role") == "event":
+            continue
+        name, icon = stream_app(p)
+        media = p.get("media.name") or ""
+        if media.lower() in ("playback", "audiostream", "audio stream", "playstream", "output", "-"):
+            media = ""
+        streams.append({"index": s["index"], "label": name, "sub": media, "icon": icon,
+                        "volume": min(100, pct(s["volume"])), "muted": bool(s["mute"])})
+    mic = run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+    res = {"volume": vol or 0, "muted": muted, "sinks": sinks, "streams": streams,
+           "mic": "MUTED" not in mic if mic else None}
+    try:
+        with open(os.path.join(HOME, ".config/tile-home/config.json")) as f:
+            res["dark"] = bool(json.load(f).get("dark"))
+    except Exception:
+        res["dark"] = False
+    if full:
+        res["brightness"] = get_brightness()
+        show = run(["bluetoothctl", "show"])
+        res["bluetooth"] = "Powered: yes" in show if "Powered:" in show else None
+    return res
+
+
+def quick_do(what, arg):
+    if what == "volume":
+        run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{max(0, min(100, int(arg)))}%"])
+    elif what == "mute":
+        run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+    elif what == "sink":
+        run(["pactl", "set-default-sink", arg])
+    elif what.startswith("stream:"):
+        run(["pactl", "set-sink-input-volume", str(int(what[7:])), f"{max(0, min(100, int(arg)))}%"])
+    elif what.startswith("streammute:"):
+        run(["pactl", "set-sink-input-mute", str(int(what[11:])), "toggle"])
+    elif what == "mic":
+        run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"])
+    elif what == "brightness":
+        set_brightness(arg)
+    elif what == "bluetooth":
+        run(["bluetoothctl", "power", arg])
 
 
 def net_detail():
@@ -712,6 +803,23 @@ def main():
     elif c == "bt-remove":
         run(["bluetoothctl", "remove", a[1]])
         out({"ok": True})
+    elif c == "places":
+        files.prune()
+        out({"places": files.places(),
+             "icons": {k: next(filter(None, map(resolve_icon, v)), "") for k, v in files.ICONS.items()}})
+    elif c == "ls":
+        out(files.listing(a[1]))
+    elif c == "photos":
+        out(files.photos())
+    elif c == "scaled":
+        out({"files": {p: files.scaled(p, int(a[1]), int(a[2])) for p in a[3:]}})
+    elif c == "file":
+        out(files.operate(*a[1:]))
+    elif c == "open-file":
+        spawn(["xdg-open", a[1]])
+        out({"app": files.default_app(a[1])})
+    elif c == "quick":
+        out(quick())
     else:
         out({"error": "unknown command " + c})
 

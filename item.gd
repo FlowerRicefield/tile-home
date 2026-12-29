@@ -27,9 +27,10 @@ var hover := false
 var on_press := false        # act on press; used where focus jumps back to an app
 var closable := false
 signal closed
+signal moved(dir: int)       # viewer: -1 previous, 1 next, 0 close
 var data := {}
 var pulse := 0.0
-var art: ColorRect
+var thumb: Texture2D
 var dragging := false
 
 func _init(m, k: String, t := "", ic := "") -> void:
@@ -78,7 +79,56 @@ func set_cover(t: Texture2D) -> void:
 	add_child(r)
 	queue_redraw()
 
+func set_thumb(t: Texture2D, video: bool) -> void:
+	thumb = t
+	var h := custom_minimum_size.y - (0 if title == "" else 60)
+	var r := TextureRect.new()
+	r.texture = t
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.size = Vector2(custom_minimum_size.x, h)
+	var m := ShaderMaterial.new()
+	m.shader = ROUND
+	m.set_shader_parameter("rect_size", r.size)
+	m.set_shader_parameter("tex_size", t.get_size())
+	m.set_shader_parameter("radius", 24.0)
+	r.material = m
+	add_child(r)
+	if video:
+		var p := Control.new()
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p.draw.connect(func():
+			var c := r.size / 2
+			p.draw_circle(c, 36, Color(0, 0, 0, 0.6), true, -1, true)
+			p.draw_colored_polygon(PackedVector2Array([c + Vector2(-11, -17), c + Vector2(19, 0), c + Vector2(-11, 17)]), Color.WHITE))
+		add_child(p)
+	queue_redraw()
+
+func _viewer_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed:
+		match e.button_index:
+			MOUSE_BUTTON_LEFT:
+				if e.position.y < 110 and e.position.x > size.x - 130:
+					moved.emit(0)
+				elif e.position.x < size.x * 0.25:
+					moved.emit(-1)
+				elif e.position.x > size.x * 0.75:
+					moved.emit(1)
+			MOUSE_BUTTON_WHEEL_UP: moved.emit(-1)
+			MOUSE_BUTTON_WHEEL_DOWN: moved.emit(1)
+			MOUSE_BUTTON_RIGHT: options.emit()
+	elif e.is_action_pressed("ui_left", true):
+		moved.emit(-1)
+	elif e.is_action_pressed("ui_right", true) or e.is_action_pressed("ui_accept"):
+		moved.emit(1)
+	elif not (e.is_action_pressed("ui_up") or e.is_action_pressed("ui_down")):
+		return
+	accept_event()
+
 func _gui_input(e: InputEvent) -> void:
+	if kind == "viewer":
+		_viewer_input(e)
+		return
 	if e is InputEventMouseMotion:
 		if focus_mode != FOCUS_NONE and not has_focus() and e.relative != Vector2.ZERO:
 			grab_focus()
@@ -252,6 +302,32 @@ func _draw() -> void:
 				var x := Vector2(size.x - 26, size.y / 2)
 				draw_line(x + Vector2(-7, -7), x + Vector2(7, 7), C.sub, 3, true)
 				draw_line(x + Vector2(7, -7), x + Vector2(-7, 7), C.sub, 3, true)
+		"file":
+			box(full, C.card, 24)
+			var area := Rect2(0, 0, size.x, size.y - (0 if title == "" else 60))
+			if not thumb:
+				if tex:
+					fit(tex, Rect2(area.get_center() - Vector2(60, 56), Vector2(120, 120)))
+				else:
+					fit(Icons.tex("photo"), Rect2(area.get_center() - Vector2(32, 32), Vector2(64, 64)), C.line)
+			if title != "":
+				text(BOLD if foc else REG, title, Rect2(16, size.y - 56, size.x - 32, 50), 21, C.text, HORIZONTAL_ALIGNMENT_CENTER)
+			if foc:
+				ring(full, 24)
+		"toast":
+			box(full, C.text, 36)
+			text(BOLD, title, full.grow_individual(-30, 0, -30, 0), 26, C.bg, HORIZONTAL_ALIGNMENT_CENTER)
+		"viewer":
+			var cy := size.y / 2
+			for x in [70.0, size.x - 70.0]:
+				var d := -1.0 if x < 100 else 1.0
+				draw_circle(Vector2(x, cy), 38, Color(1, 1, 1, 0.16), true, -1, true)
+				draw_polyline(PackedVector2Array([Vector2(x - 6 * d, cy - 14), Vector2(x + 8 * d, cy), Vector2(x - 6 * d, cy + 14)]), Color.WHITE, 5, true)
+			var q := Vector2(size.x - 70, 60)
+			draw_circle(q, 32, Color(1, 1, 1, 0.16), true, -1, true)
+			draw_line(q + Vector2(-10, -10), q + Vector2(10, 10), Color.WHITE, 4, true)
+			draw_line(q + Vector2(10, -10), q + Vector2(-10, 10), Color.WHITE, 4, true)
+			text(REG, title, Rect2(200, size.y - 78, size.x - 400, 50), 24, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
 		"task":
 			box(full, C.card, 28)
 			var ir := Rect2(32, (size.y - 112) / 2, 112, 112)

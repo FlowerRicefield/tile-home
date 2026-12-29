@@ -4,6 +4,7 @@
 When the UI goes away, stdin closes and every window is put back as it was.
 """
 import ctypes
+import json
 import os
 import sys
 import threading
@@ -12,6 +13,8 @@ from collections import deque
 import dbus
 import dbus.mainloop.glib
 import dbus.service
+
+import th
 
 NAME = "org.tilehome.Shell"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +41,12 @@ class Shell(dbus.service.Object):
         self.waiting = None
 
     def push(self, cmd):
+        if cmd == "quick":
+            quick_toggle()
+            return
+        if cmd == "settings":
+            say('{"ev":"settings"}')
+            cmd = "home"
         self.queue.append(cmd)
         self.flush()
 
@@ -66,6 +75,35 @@ class Shell(dbus.service.Object):
     @dbus.service.method(NAME, in_signature="s")
     def Send(self, cmd):
         self.push(str(cmd))
+
+
+    # The quick settings panel (quick.qml). Slow work runs on a thread so that KWin's
+    # window commands are never held up by it.
+    @dbus.service.method(NAME, in_signature="b", out_signature="s", async_callbacks=("ok", "err"))
+    def Quick(self, full, ok, err):
+        def work():
+            try:
+                s = json.dumps(th.quick(bool(full)), ensure_ascii=False)
+            except Exception as e:
+                s = json.dumps({"error": str(e)})
+            idle(lambda: ok(s))
+        threading.Thread(target=work, daemon=True).start()
+
+    @dbus.service.method(NAME, in_signature="ss", out_signature="s", async_callbacks=("ok", "err"))
+    def Do(self, what, arg, ok, err):
+        def work():
+            try:
+                th.quick_do(str(what), str(arg))
+            finally:
+                idle(lambda: ok(""))
+        threading.Thread(target=work, daemon=True).start()
+
+
+def quick_toggle():
+    # The panel owns the shortcut; pressing it from here keeps a single way in.
+    bus.get_object("org.kde.kglobalaccel", "/component/kwin").invokeShortcut(
+        "TileHomeQuick", dbus_interface="org.kde.kglobalaccel.Component",
+        reply_handler=lambda: None, error_handler=lambda e: None)
 
 
 def scripting():
@@ -105,7 +143,7 @@ def finish():
     effect("unloadEffect", "tile_home_motion")
     for name in paused:
         effect("loadEffect", name)
-    for name in ("tile-home-keys", "tile-home-float", "tile-home-shell"):
+    for name in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
         except dbus.DBusException:
@@ -148,7 +186,7 @@ def beat(_):
 
 
 glib.g_timeout_add(10000, beat, None)
-for extra in ("tile-home-keys", "tile-home-float"):
+for extra in ("tile-home-keys", "tile-home-float", "tile-home-quick"):
     scripting().unloadScript(extra)
 # KWin's own animations would run on top of ours. The minimize ones could even get
 # stuck when a window is brought straight back, leaving it drawn at its old size.
@@ -157,5 +195,6 @@ for n in paused:
     effect("unloadEffect", n)
 effect("loadEffect", "tile_home_motion")
 load("tile-home-shell", "shell.js")
+load("tile-home-quick", "quick.qml")
 threading.Thread(target=read_stdin, daemon=True).start()
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))

@@ -250,10 +250,10 @@ function leaveSlot(i) {
     if (other && !other.deleted) {
         enter(other, true);
         workspace.activeWindow = other;
-    } else goHome();
+    } else goHome(true);
 }
 
-function goHome() {
+function goHome(closed) {
     if (pending()) endSplit();
     paused = false;
     home = true;
@@ -266,7 +266,7 @@ function goHome() {
         workspace.raiseWindow(h);
         workspace.activeWindow = h;
     }
-    emit({ev: "home"});
+    emit({ev: "home", closed: closed === true});
     if (split) { zoom = false; layout(); }
 }
 
@@ -385,7 +385,7 @@ function removed(w) {
     if (isHome(w) || !w.normalWindow) return;
     if (slotOf(w) >= 0) { leaveSlot(slotOf(w)); emit({ev: "list"}); return; }
     // KWin may already have activated some other window; closing an app returns home.
-    if (!paused && !home && (k === curId || (k === prevId && Date.now() - curSince < 250))) goHome();
+    if (!paused && !home && (k === curId || (k === prevId && Date.now() - curSince < 250))) goHome(true);
     emit({ev: "list"});
 }
 
