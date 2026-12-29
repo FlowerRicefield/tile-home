@@ -24,8 +24,8 @@ STEAM_VIRTUAL = "28de:11ff"
 # Short kicks feel like a click, long ones like a phone buzzing: the motors are spinning weights,
 # so they are cut off before they really get going. The weak motor is the crisp one.
 # kind: (strong motor, weak motor, milliseconds, times)
-RUMBLE = {"move": (0, .4, 10, 1), "ok": (0, .65, 15, 1), "back": (0, .5, 12, 1), "edge": (.3, 0, 16, 1),
-          "press": (0, .65, 14, 1), "release": (0, .4, 10, 1), "mode": (0, .6, 15, 2), "note": (0, .5, 14, 2)}
+RUMBLE = {"move": (0, .55, 17, 1), "ok": (.15, .85, 24, 1), "back": (0, .7, 20, 1), "edge": (.45, 0, 26, 1),
+          "press": (.15, .85, 22, 1), "release": (0, .6, 16, 1), "mode": (.1, .8, 22, 2), "note": (0, .7, 22, 2)}
 GAP = 70     # milliseconds before each kick of a double one
 
 
