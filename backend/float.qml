@@ -3,19 +3,40 @@ import QtQuick.Window
 import QtQml
 import org.kde.kwin as KWin
 
-// Loaded by shell.py only while an app covers the whole screen. Moving the mouse to
-// the top right corner brings up the same three buttons for every app.
+// Loaded by shell.py while an app is showing. Resting the mouse in the top right corner of
+// the app brings up the same three buttons for every app: home, larger or back, close.
 Item {
     id: root
     readonly property rect area: KWin.Workspace.activeScreen.geometry
     readonly property real k: Math.min(area.width / 1920, area.height / 1080)
     property bool shown: false
+    property rect at: area           // the app the buttons belong to
+    property bool big: false         // it covers the whole screen
 
     function look() {
-        const p = KWin.Workspace.cursorPos;
-        const dx = area.x + area.width - p.x, dy = p.y - area.y;
-        if (dx < 0 || dy < 0) { shown = false; return; }
-        shown = shown ? (dx < 330 * k && dy < 130 * k) : (dx < 90 * k && dy < 40 * k);
+        const w = KWin.Workspace.activeWindow, p = KWin.Workspace.cursorPos;
+        if (!w || !w.normalWindow || w.transient || w.fullScreen || w.move || w.resize || String(w.resourceClass) === "Tile Home") { shown = false; rest.stop(); return; }
+        const g = w.frameGeometry, dx = g.x + g.width - p.x, dy = p.y - g.y;
+        if (shown) {
+            if (dx < -14 * k || dy < -14 * k || dx > 330 * k || dy > 130 * k) shown = false;
+            return;
+        }
+        // The gap around the app counts too, so that pushing into the corner of the screen works.
+        const near = dx >= -14 * k && dy >= -14 * k && dx < 70 * k && dy < 40 * k;
+        if (!near) rest.stop();
+        else if (!rest.running) rest.start();
+    }
+    // Passing through on the way to the app's own buttons must not cover them.
+    Timer {
+        id: rest
+        interval: 130
+        onTriggered: {
+            const w = KWin.Workspace.activeWindow;
+            if (!w) return;
+            root.at = w.frameGeometry;
+            root.big = w.frameGeometry.height > root.area.height * 0.97;
+            root.shown = true;
+        }
     }
     Connections {
         target: KWin.Workspace
@@ -45,8 +66,8 @@ Item {
         color: "transparent"
         width: 268 * root.k
         height: 92 * root.k
-        x: root.area.x + root.area.width - width
-        y: root.area.y
+        x: root.at.x + root.at.width - width
+        y: root.at.y
 
         Rectangle {
             id: pill
@@ -66,7 +87,7 @@ Item {
                 anchors.centerIn: parent
                 spacing: 8 * root.k
                 Repeater {
-                    model: ["min", "max", "closecur"]
+                    model: ["min", "enlarge", "closecur"]
                     delegate: Rectangle {
                         id: button
                         required property string modelData
@@ -88,7 +109,11 @@ Item {
                                 c.lineJoin = "round";
                                 c.beginPath();
                                 if (button.modelData === "min") { c.moveTo(4, 13); c.lineTo(20, 13); }
-                                else if (button.modelData === "max") {
+                                else if (button.modelData === "enlarge" && !root.big) {
+                                    // arrows pointing outwards: larger
+                                    c.moveTo(14, 10); c.lineTo(20, 4); c.moveTo(15, 4); c.lineTo(20, 4); c.lineTo(20, 9);
+                                    c.moveTo(10, 14); c.lineTo(4, 20); c.moveTo(4, 15); c.lineTo(4, 20); c.lineTo(9, 20);
+                                } else if (button.modelData === "enlarge") {
                                     // arrows pointing inwards: back into the frame
                                     c.moveTo(20, 4); c.lineTo(14, 10); c.moveTo(14, 5); c.lineTo(14, 10); c.lineTo(19, 10);
                                     c.moveTo(4, 20); c.lineTo(10, 14); c.moveTo(10, 19); c.lineTo(10, 14); c.lineTo(5, 14);
@@ -103,6 +128,7 @@ Item {
                             onClicked: {
                                 call.arguments = [button.modelData];
                                 call.call();
+                                root.shown = false;
                             }
                         }
                     }

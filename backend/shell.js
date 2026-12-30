@@ -62,8 +62,8 @@ function frameFor(w) {
 }
 
 function floating() {
-    // Buttons that appear in the top right corner while an app covers the bar.
-    const on = !home && !paused && !!cur && !cur.fullScreen && !!big[curId];
+    // Buttons that appear in the top right corner of the app in use.
+    const on = !home && !paused && !!cur && !cur.fullScreen && !pending();
     if (on !== floatOn) { floatOn = on; emit({ev: "float", on: on}); }
 }
 
@@ -85,6 +85,7 @@ function swap() {
 }
 
 function layout() {
+    floating();
     if (!split) { emit({ev: "layout", ids: []}); return; }
     const g = screen(), k = scale();
     const c = r => [(r.x - g.x) / k, (r.y - g.y) / k, r.width / k, r.height / k];
@@ -186,6 +187,24 @@ function embed(w) {
     const y = f.y + Math.max(0, Math.round((f.height - height) / 2));
     if (g.x !== x || g.y !== y || g.width !== width || g.height !== height)
         w.frameGeometry = Object.assign({}, g, {x: x, y: y, width: width, height: height});
+}
+
+const refused = {};   // how often an app took itself out of the front layer
+function hold(w) {
+    // X11 apps (Electron ones above all) reset "keep above" while they open, which would leave
+    // them behind home for good: focused, but unseen.
+    const k = id(w);
+    if (paused || w.deleted || w.keepAbove || !(saved[k] || lifted[k]) || (refused[k] || 0) > 20) return;
+    refused[k] = (refused[k] || 0) + 1;
+    w.keepAbove = true;
+    if (home) { const h = homeWindow(); if (h) workspace.raiseWindow(h); return; }
+    raiseStage();
+    if (lifted[k]) workspace.raiseWindow(w);
+}
+
+function holdOn(w) {
+    w.keepAboveChanged.connect(() => { if (!w.keepAbove) later(0, () => hold(w)); });
+    for (const ms of [300, 1500]) later(ms, () => hold(w));
 }
 
 function restoreAll() {
@@ -294,7 +313,9 @@ function fillScreen(w) {
 function track(w) {
     if (tracked[id(w)]) return;
     tracked[id(w)] = true;
+    holdOn(w);
     w.fullScreenChanged.connect(() => {
+        floating();
         if (paused) { if (w.active) front(w); return; }
         if (w.fullScreen) fillScreen(w);
         if (!paused && !home && (id(w) === curId || slotOf(w) >= 0)) { embed(w); if (id(w) === curId) stage(w); if (split) layout(); } });
@@ -376,6 +397,7 @@ function added(w) {
         if (!paused && (w.dialog || w.transient) && w.managed && w.pid > 0 && !w.popupWindow && !w.keepAbove) {
             w.keepAbove = true;
             lifted[id(w)] = true;
+            holdOn(w);
         }
         return;
     }
@@ -408,6 +430,7 @@ function removed(w) {
     delete bornAt[k];
     delete tracked[k];
     delete lifted[k];
+    delete refused[k];
     if (isHome(w) || !w.normalWindow) return;
     if (slotOf(w) >= 0) { leaveSlot(slotOf(w)); emit({ev: "list"}); return; }
     // KWin may already have activated some other window; closing an app returns home.

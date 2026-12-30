@@ -1907,7 +1907,7 @@ func fill_dock() -> void:
 		else: cmd("home"))
 	x += 190
 	var two := not split.is_empty()
-	var right := size.x - (792 if two else 666) - (78 if cursor_on else 0)
+	var right := size.x - (792 if two else 592) - (78 if cursor_on else 0)
 	var order := windows
 	if two:
 		# The pair comes first, left app on the left.
@@ -1916,7 +1916,7 @@ func fill_dock() -> void:
 		order += windows.filter(func(w): return not w.id in split.ids)
 	for w in order:
 		var on: bool = w.id == stage_id or (two and w.id in split.ids)
-		var wide := minf(300, (130 if two else 92) + Item.BOLD.get_string_size(w.app.get("name", w.title), 0, -1, 24).x) if on else 68.0
+		var wide := minf(300, 92 + Item.BOLD.get_string_size(w.app.get("name", w.title), 0, -1, 24).x) if on else 68.0
 		if x + wide > right:
 			break
 		var i: Item = add.call(x, w.app.get("name", w.title) if on else "", "", wide, func():
@@ -1931,8 +1931,6 @@ func fill_dock() -> void:
 			cmd("activate:" + w.id))
 		i.selected = w.id == stage_id
 		i.running = on
-		i.closable = on and two
-		i.closed.connect(func(): cmd("close:" + w.id))
 		i.sub = w.app.get("name", w.title)
 		if not w.app.is_empty():
 			set_icon(i, w.app)
@@ -1940,11 +1938,10 @@ func fill_dock() -> void:
 	if two:
 		add.call(size.x - 492, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
 	elif stage_id != "":
-		add.call(size.x - 646, "2つ並べる", "split", 210.0, func(): cmd("split"))
-		add.call(size.x - 426, "", "max", 68.0, func(): cmd("max"))
-		add.call(size.x - 352, "", "close", 68.0, func(): cmd("close:" + stage_id))
+		add.call(size.x - 572, "2つ並べる", "split", 210.0, func(): cmd("split"))
+		add.call(size.x - 352, "", "max", 68.0, func(): cmd("max"))
 	if cursor_on:
-		var c: Item = add.call(size.x - (866 if two else 740), "", "gamepad", 68.0, func(): cmd("cursor"))
+		var c: Item = add.call(size.x - (866 if two else 666), "", "gamepad", 68.0, func(): cmd("cursor"))
 		c.lit = true
 	add.call(size.x - 200, "", "tray", 68.0, func(): cmd("tray"))
 	add.call(size.x - 274, "", "mute" if stat.get("muted", false) else "sound", 68.0, func(): cmd("quick"))
