@@ -62,6 +62,13 @@ new; k 31 23 34; alt 2; save; is "latin: Alt+1 replaces what was typed" "$(memo)
 new; ctl 57; k 30 23 31 30; $V shot:$T/t2.png; alt 2; save; is "kana being converted" "$(memo)" "お世話になっております。"
 new; k 34 23 44 23 19 24; $V shot:$T/t3.png; alt 2; save; is "several lines through the clipboard" "$(tr '\n' '/' < $T/home/memo.md | sed 's|/.*||')" "## 議事録"
 new; k 21 30 48 23; $V shot:$T/t4.png; k 28; save; is "other words are left alone" "$(memo)" "やび"
+# With Caps Lock (58) and Num Lock (69) on.
+for l in 58 69; do
+	k $l; new; ctl 57; k 31 23 34; alt 2; save; is "latin, lock key $l" "$(memo)" "FlowerRicefield"
+	new; ctl 57; k 30 23 31 30; $V shot:$T/lock$l.png; alt 2; save; is "japanese, lock key $l" "$(memo)" "お世話になっております。"
+	new; k 28 28; new; k $l
+done
+ctl 57
 # Restarting fcitx5 so that it loads a new add-on. KWin does not bring it back when it just ends.
 fc(){ pgrep -P $(pgrep -f "socket wayland-typing" | tr '\n' ',' | sed 's/,$//') -x fcitx5; }
 again(){ $V move:900,520 click wait:.5; new; k 31 23 34; alt 2; save; is "suggestions after a restart ($1)" "$(memo)" "FlowerRicefield"; }

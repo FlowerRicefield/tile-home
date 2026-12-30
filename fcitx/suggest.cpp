@@ -49,6 +49,9 @@ U32 fold(U32 s) {
     return s;
 }
 
+// Caps Lock and Num Lock count as held keys too; here only the real ones matter.
+KeyStates held(const Key &k) { return k.states() & KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Shift, KeyState::Super}; }
+
 bool latin(char32_t c) { return c < 0x250; }
 bool letter(char32_t c) { return c >= 0x80 || isalnum(static_cast<int>(c)); }
 
@@ -196,7 +199,7 @@ private:
         auto *s = ic->propertyFor(&factory_);
         auto k = e.key();
         if (k.isModifier()) return;
-        if (!k.hasModifier() || k.states() == KeyState::Shift) {
+        if (!held(k) || held(k) == KeyState::Shift) {
             auto c = Key::keySymToUnicode(k.sym());
             if (k.sym() == FcitxKey_BackSpace) {
                 if (!s->typed.empty()) s->typed.pop_back();
@@ -220,7 +223,7 @@ private:
         }
         if (s->shown.empty()) return;
         if (!e.isRelease() && k.sym() == FcitxKey_Escape && s->ours) { s->forget(); refresh(ic); return; }
-        if (k.states() != KeyState::Alt || k.sym() < FcitxKey_1 || k.sym() > FcitxKey_3) return;
+        if (held(k) != KeyState::Alt || k.sym() < FcitxKey_1 || k.sym() > FcitxKey_3) return;
         size_t i = k.sym() - FcitxKey_1;
         if (i >= s->shown.size()) return;
         e.filterAndAccept();
