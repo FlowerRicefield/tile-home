@@ -1422,6 +1422,8 @@ func on_shell(e: Dictionary) -> void:
 	if OS.get_environment("TILE_HOME_LOG") != "":
 		print(JSON.stringify(e), " page=", page)
 	match e.ev:
+		"apps":
+			reload_apps()
 		"stage":
 			var a := app_for(e.cls)
 			if page != "stage":
@@ -2160,6 +2162,54 @@ func swap_pin(i: int, j: int) -> void:
 	cfg.pins[i] = cfg.pins[j]
 	cfg.pins[j] = t
 	pins_changed(t)
+
+func reload_apps() -> void:
+	# Something was installed or removed. Only what really changed is built again.
+	api(["apps"], func(d):
+		if not d.has("apps"):
+			return
+		while overlay:                  # a menu may belong to a tile
+			await get_tree().create_timer(0.5).timeout
+		browser = d.get("browser", browser)
+		var now: Array = d.get("steam", []) + d.apps
+		if JSON.stringify(now) == JSON.stringify(apps):
+			return
+		var pinned := func(): return JSON.stringify(cfg.pins.map(func(i): return by_id.get(i, {})))
+		var was: String = pinned.call()
+		apps = now
+		by_id.clear()
+		for a in apps:
+			by_id[a.id] = a
+		for w in windows:
+			w.app = app_for(w.raw.cls)
+		var f := get_viewport().gui_get_focus_owner()
+		var id: String = f.data.get("id", "") if f is Item and f.kind in ["tile", "cell"] else ""
+		var nav := navs.find(f)
+		if pinned.call() != was:
+			build_home()
+			if page == "home":
+				var to: Item = navs[nav] if nav >= 0 else tiles[0]
+				for t in tiles:
+					if id != "" and t.data.get("id", "") == id:
+						to = t
+				quiet = true
+				to.grab_focus()
+		else:
+			mark_running()
+		fill_grid()
+		if page == "apps":
+			await get_tree().process_frame     # the places are known one frame later
+			if page == "apps" and not overlay and grid.get_child_count():
+				var to: Item = grid.get_child(0)
+				for c in grid.get_children():
+					if c.data.id == id:
+						to = c
+				quiet = true
+				to.grab_focus()
+		elif page == "tasks":
+			fill_tasks()
+		elif page == "stage":
+			fill_dock())
 
 func pins_changed(id: String) -> void:
 	save()

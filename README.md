@@ -110,6 +110,10 @@
 - 画像・ビデオ・音楽・ドキュメント・ダウンロード・デスクトップと、タグを付けたファイル（場所は問わない）が出る。テキストとZIPは出さない。
 - 表紙は `backend/previews.py`。3Dは `model.gd` が描く（glb / gltf / fbx は直接、obj / stl / ply は三角形にしてから。blend は中の小さい絵）。xls / doc / ppt の古い形式はアイコンだけ。
 
+## アプリの一覧
+
+- `shell.py` の `watch_apps` が3秒ごとに `applications` フォルダーとSteamのゲームを見て、増減が落ち着いたら `apps` を送る。`main.gd` の `reload_apps` が、選んでいる位置を保って一覧とホームを作り直す（メニューが開いていれば閉じてから）。確認は `tests/install.sh`。
+
 ## インターネット
 
 - 開いているブラウザがあれば新しいタブを足して前に出す。Zenは初期設定だと外からのリンクを小さい窓で開くので、`zen-space-routing.jsonlz4` の `defaultRouteExternal` を `most-recent-space` にした（Zenの設定「リンク」と同じもの。次の起動から効く）。

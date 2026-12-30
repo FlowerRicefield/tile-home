@@ -537,6 +537,31 @@ def after(ms, fn):
     glib.g_timeout_add(ms, f, None)
 
 
+def watch_apps():
+    """Tell Tile Home when an app was installed or removed: by pacman, Flatpak, Steam or by hand."""
+    def look():
+        now = []
+        for base in th.data_dirs():
+            for dp, _dns, _fns in os.walk(os.path.join(base, "applications")):
+                try:
+                    now.append((dp, os.stat(dp).st_mtime_ns))
+                except OSError:
+                    pass
+        try:
+            now.append(sorted(g["id"] for g in th.list_steam()))
+        except Exception:
+            pass
+        return now
+    told = last = look()
+    while True:
+        time.sleep(3)
+        now = look()
+        if now != told and now == last:        # an installation still going on is waited for
+            told = now
+            say('{"ev":"apps"}')
+        last = now
+
+
 clip_keeper = None
 
 
@@ -638,4 +663,6 @@ shell.app_keys()
 bus.watch_name_owner("org.kde.plasmashell", lambda o: o and after(6000, lambda _: super_take(1) or 0))
 threading.Thread(target=read_stdin, daemon=True).start()
 threading.Thread(target=keep_clips, daemon=True).start()
+if not os.environ.get("TILE_HOME_FILES") or os.environ.get("TILE_HOME_WATCH"):
+    threading.Thread(target=watch_apps, daemon=True).start()
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))
