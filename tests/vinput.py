@@ -44,7 +44,7 @@ def shot(path):
     import dbus
     r, w = os.pipe()
     i = dbus.Interface(dbus.SessionBus().get_object("org.kde.KWin", "/org/kde/KWin/ScreenShot2"), "org.kde.KWin.ScreenShot2")
-    m = i.CaptureWorkspace(dbus.Dictionary({}, signature="sv"), dbus.types.UnixFd(w))
+    m = i.CaptureWorkspace(dbus.Dictionary({"include-cursor": bool(os.environ.get("SHOT_CURSOR"))}, signature="sv"), dbus.types.UnixFd(w))
     os.close(w)
     need, data = int(m["stride"]) * int(m["height"]), b""
     while len(data) < need:

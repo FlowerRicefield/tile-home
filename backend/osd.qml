@@ -45,8 +45,14 @@ Item {
             pillIcon = "pointer";
             pillValue = -1;
             pillText = e.on ? "カーソル操作" : "カーソル操作を終わりました";
-            pillKeys = e.on ? [[e.swap ? "B" : "A", "クリック"], [e.swap ? "A" : "B", "もどる"], ["X", "右クリック"], ["Y", "Esc"], ["START", "クイック設定"], ["L3", "おわる"]] : [];
+            pillKeys = e.on ? [[e.swap ? "B" : "A", "クリック"], [e.swap ? "A" : "B", "もどる"], ["X", "右クリック"], ["Y", "Esc"], ["R3", "キーボード"], ["HOME", "ホーム"], ["L3", "おわる"]] : [];
             pill(e.on ? 5000 : 1600);
+        } else if (e.t === "shot") {
+            pillIcon = e.ok ? "camera" : "info";
+            pillValue = -1;
+            pillText = e.ok ? "スクリーンショットを保存しました" : "スクリーンショットを撮れませんでした";
+            pillKeys = [];
+            pill(2200);
         } else if (e.t === "note") {
             drop(e.id);
             cards.insert(0, {nid: e.id, app: e.app, title: e.title, body: e.body, pic: e.pic, urgent: e.urgent,
@@ -333,6 +339,7 @@ Item {
                 sun: "M12 8a4 4 0 1 0 .01 0M12 3v1.5M12 19.5v1.5M3 12h1.5M19.5 12h1.5M5.6 5.6l1 1M17.4 17.4l1 1M5.6 18.4l1-1M17.4 6.6l1-1",
                 mic: mic, micoff: mic + "M4 4l16 16",
                 pointer: "M6 3.5l12.500 8.500l-5.500 1l3 6l-2.500 1.200l-3-6l-4.500 3.800z",
+                camera: "M4 8h3.500l1.500-2.500h6l1.500 2.500h3.500v11h-16zM12 10a3.300 3.300 0 1 0 .01 0",
                 info: "M12 3.500a8.500 8.500 0 1 0 .01 0M12 11v5.500M12 7.500v.1",
                 close: "M6 6l12 12M18 6L6 18",
             };

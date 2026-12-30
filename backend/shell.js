@@ -13,6 +13,7 @@ let dividing = false; // the line between the two is being dragged
 let split = false, zoom = false, sel = 0, slots = [null, null];
 const big = {};      // apps the user maximized: they cover the whole screen, bar included
 const bornAt = {};
+let osk = false;      // the on-screen keyboard is open
 let floatOn = false;
 let hoverSlot = -1, hoverFrom = {x: 0, y: 0};
 const saved = {};    // window id -> look before Tile Home changed it
@@ -154,7 +155,7 @@ function toggleZoom() {
 function noteCursor() { hoverFrom = {x: workspace.cursorPos.x, y: workspace.cursorPos.y}; }
 
 function hover() {
-    if (!split || dividing || zoom || home || paused || pending() || big[curId] || slots.some(w => w.move || w.resize)) return;
+    if (!split || osk || dividing || zoom || home || paused || pending() || big[curId] || slots.some(w => w.move || w.resize)) return;
     const p = workspace.cursorPos;
     const i = slots.findIndex(w => { const g = w.frameGeometry; return p.x >= g.x && p.x < g.x + g.width && p.y >= g.y && p.y < g.y + g.height; });
     const entered = i !== hoverSlot;
@@ -439,6 +440,7 @@ let closedAt = 0;
 function command(c) {
     const i = c.indexOf(":"), name = i < 0 ? c : c.slice(0, i), arg = i < 0 ? "" : c.slice(i + 1);
     if (name === "home") goHome();
+    else if (name === "osk") osk = arg === "1";
     else if (name === "rim") {
         if ((arg === "1") === rimOn) return;
         rimOn = !rimOn;

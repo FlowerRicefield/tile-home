@@ -15,10 +15,14 @@ import time
 EVENT = struct.Struct("llHHi")
 EV_SYN, EV_KEY, EV_REL, EV_ABS, EV_FF = 0, 1, 2, 3, 0x15
 A, B, X, Y, LB, RB = 0x130, 0x131, 0x133, 0x134, 0x136, 0x137
-SELECT, START, L3 = 0x13A, 0x13B, 0x13D
-LX, LY, LT, RX, RY, HATX, HATY = 0, 1, 2, 3, 4, 16, 17
+SELECT, START, GUIDE, L3, R3, SHARE = 0x13A, 0x13B, 0x13C, 0x13D, 0x13E, 0xA7
+LX, LY, LT, RX, RY, RT, HATX, HATY = 0, 1, 2, 3, 4, 5, 16, 17
 LEFT, RIGHT, SIDE = 0x110, 0x111, 0x113
 ESC, CTRL, UP, PGUP, KLEFT, KRIGHT, DOWN, PGDN = 1, 29, 103, 104, 105, 106, 108, 109
+SHIFT, ALT = 42, 56
+# Browser class -> keys that show all its tabs. Zen keeps them in a sidebar that is hidden in compact mode.
+TABS = {"zen": (CTRL, ALT, 31), "epiphany": (CTRL, SHIFT, 24),
+        **dict.fromkeys(("firefox", "librewolf", "chrom", "brave", "vivaldi", "edge"), (CTRL, SHIFT, 30))}
 WHEEL, HWHEEL, WHEEL_HI, HWHEEL_HI = 8, 6, 11, 12
 STEAM_VIRTUAL = "28de:11ff"
 # Short kicks feel like a click, long ones like a phone buzzing: the motors are spinning weights,
@@ -50,11 +54,11 @@ class Device:
             path = os.environ["TILE_HOME_PAD"]
             self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
             self.log = open(path + ".log", "a", buffering=1)
-            self.range = {a: (-32768, 32767) for a in (LX, LY, RX, RY)} | {LT: (0, 1023)}
+            self.range = {a: (-32768, 32767) for a in (LX, LY, RX, RY)} | {LT: (0, 1023), RT: (0, 1023)}
             return
         self.fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
         self.range = {}
-        for a in (LX, LY, LT, RX, RY):
+        for a in (LX, LY, LT, RX, RY, RT):
             try:
                 v = struct.unpack("6i", fcntl.ioctl(self.fd, 0x80184540 + a, bytes(24)))
                 self.range[a] = (v[1], v[2])
@@ -131,7 +135,7 @@ class Mouse:
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         for e in (EV_KEY, EV_REL):
             fcntl.ioctl(self.fd, 0x40045564, e)
-        for k in (LEFT, RIGHT, 0x112, SIDE, ESC, CTRL, UP, DOWN, KLEFT, KRIGHT, PGUP, PGDN):
+        for k in (LEFT, RIGHT, 0x112, SIDE, *range(1, 112)):
             fcntl.ioctl(self.fd, 0x40045565, k)
         for r in (0, 1, WHEEL, HWHEEL, WHEEL_HI, HWHEEL_HI):
             fcntl.ioctl(self.fd, 0x40045566, r)
@@ -193,6 +197,8 @@ class Pads(threading.Thread):
         self.on = on              # called with "tasks", "quick", "cursor:1", "cursor:0"
         self.game = False         # a game is in front: leave its buttons alone
         self.cursor = False
+        self.tabs = None          # keys for the tab view while a browser is in front
+        self.pulled = {}          # triggers held down: when, or 0 once the pointer moved
         self.swap = False
         self.strength = 60
         self.devs = []
@@ -290,13 +296,43 @@ class Pads(threading.Thread):
         self.cursor = on
         self.rest = [0.0] * 4
         self.travel, self.wheel, self.rim = 0.0, 0, (0, 0)
+        self.pulled = {}
         if self.mouse:
             self.mouse.release()
         self.on(f"cursor:{int(on)}")
         self.buzz("mode")
 
+    def front(self, cls):
+        cls = cls.lower()
+        self.tabs = next((k for n, k in TABS.items() if n in cls), None)
+
+    def type(self, code, shift, ctrl):
+        """A key of the on-screen keyboard."""
+        if self.mouse and 0 < code < 112:
+            self.mouse.tap(*[CTRL] * ctrl, *[SHIFT] * shift, code)
+            self.buzz("press")
+
+    def pull(self, d, code):
+        """Triggers in a browser: RT opens a tab, a short pull of LT shows all of them.
+        Holding LT while moving still slows the pointer down."""
+        v = d.trigger(code)
+        if v > .5 and code not in self.pulled:
+            self.pulled[code] = time.monotonic()
+            if code == RT and self.tabs:
+                self.mouse.tap(CTRL, 20)
+                self.buzz("ok")
+        elif v < .3 and code in self.pulled:
+            since = self.pulled.pop(code)
+            if code == LT and self.tabs and time.monotonic() - since < .35:
+                self.mouse.tap(*self.tabs)
+                self.buzz("ok")
+
     def key(self, code, down):
-        if code == SELECT:
+        if code == SHARE:
+            if down:
+                self.on("shot")
+                self.buzz("ok")
+        elif code == SELECT:
             if down and self.game:
                 self.hold = time.monotonic()
             elif down:
@@ -307,6 +343,14 @@ class Pads(threading.Thread):
         elif code == L3:
             if down and not self.game:
                 self.set_cursor(not self.cursor)
+        elif self.cursor and code == GUIDE:
+            if down:
+                self.set_cursor(False)
+                self.on("guide")
+        elif self.cursor and code == R3:
+            if down:
+                self.on("osk")
+                self.buzz("ok")
         elif self.cursor and self.mouse:
             click, back = (B, A) if self.swap else (A, B)
             held = {click: LEFT, X: RIGHT, back: SIDE, Y: ESC}
@@ -338,6 +382,8 @@ class Pads(threading.Thread):
                 continue
             moving = True
             self.used = time.monotonic()
+            if (x or y) and LT in self.pulled:
+                self.pulled[LT] = 0.0
             k = 1700 * dt * (1 - .7 * d.trigger(LT))
             for i, v in enumerate((x * k, y * k, sx * 2600 * dt, -sy * 2600 * dt)):
                 self.rest[i] += v
@@ -384,6 +430,10 @@ class Pads(threading.Thread):
                                 self.used = time.monotonic()
                                 if self.cursor and self.mouse:
                                     self.hat(c, v)
+                            elif c in (LT, RT):
+                                self.used = time.monotonic()
+                                if self.cursor and self.mouse:
+                                    self.pull(d, c)
                             elif abs(d.stick(c)) > .4:
                                 self.used = time.monotonic()
                 except OSError:

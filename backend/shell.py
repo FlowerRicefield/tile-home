@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 from collections import deque
 
@@ -20,6 +21,7 @@ import dbus.service
 import notes
 import pad
 import supers
+import ring
 import th
 import tray
 
@@ -50,10 +52,13 @@ class Shell(dbus.service.Object):
         self.showing = None
         self.away = False         # the plain KDE desktop is showing
         self.front = None
+        self.osk = False
         self.keys_on = None
         self.line = {"on": False, "rects": []}
 
     def push(self, cmd):
+        if cmd == "guide":
+            cmd = "home" if self.front or self.away else "page:home"
         if cmd in ("quick", "tray"):
             panel_toggle("TileHomeQuick" if cmd == "quick" else "TileHomeTray")
             return
@@ -76,6 +81,22 @@ class Shell(dbus.service.Object):
         if cmd.startswith("super:"):
             super_key(cmd[6:] == "1")
             return
+        if cmd == "shot":
+            threading.Thread(target=screenshot, daemon=True).start()
+            return
+        if cmd.startswith("type:"):
+            pads.type(*map(int, cmd[5:].split(":")))
+            return
+        if cmd == "ime":
+            bus.call_async("org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", "Toggle", "", (), None, None)
+            return
+        if cmd.startswith("osk"):
+            on = not self.osk if cmd == "osk" else cmd[4:] == "1"
+            if on == self.osk:
+                return
+            self.osk = on
+            mode("tile-home-osk", "osk.qml", on)
+            cmd = f"osk:{int(on)}"        # shell.js: the pointer must not pick another app meanwhile
         if cmd.startswith("buzz:"):
             pads.buzz(cmd[5:])
             return
@@ -130,10 +151,12 @@ class Shell(dbus.service.Object):
                 self.show(t="clear")
         if e["ev"] in ("home", "desktop"):
             self.front = None
+            pads.front("")
             pads.game = False
             self.app_keys()
         elif e["ev"] in ("stage", "front"):
             self.front = now = (e["cls"], e["full"])
+            pads.front(e["cls"])
             if e["cls"].startswith("steam_app_"):
                 pads.game = True
                 self.app_keys()
@@ -319,12 +342,36 @@ def dark():
         return False
 
 
+ring_lock = threading.Lock()
+
+
+def round_pointer(on):
+    with ring_lock:
+        if on == pads.cursor:          # not switched again meanwhile
+            ring.use(on)
+
+
+def screenshot():
+    base = os.environ.get("TILE_HOME_FILES")
+    base = base + "/画像" if base else th.run(["xdg-user-dir", "PICTURES"]).strip() or os.path.expanduser("~")
+    path = os.path.join(base, "スクリーンショット", time.strftime("%Y-%m-%d_%H-%M-%S.png"))
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        subprocess.run(["spectacle", "-b", "-n", "-f", "-o", path], capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    idle(lambda: shell.show(t="shot", ok=os.path.exists(path), dark=dark()))
+
+
 def pad_event(what):
     def go():
         if what.startswith("cursor:"):
             on = what[-1] == "1"
             say(json.dumps({"ev": "cursor", "on": on}))
             shell.push("rim:" + what[-1])
+            if not on:
+                shell.push("osk:0")
+            threading.Thread(target=round_pointer, args=(on,), daemon=True).start()
             shell.show(t="cursor", on=on, swap=pads.swap, dark=dark())
         else:
             shell.push(what)
@@ -428,12 +475,13 @@ def after(ms, fn):
 
 
 def finish():
+    ring.use(False)
     if super_on:
         super_key(False)
     effect("unloadEffect", "tile_home_motion")
     for name in paused:
         effect("loadEffect", name)
-    for name in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd", "tile-home-shell"):
+    for name in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
         except dbus.DBusException:
@@ -482,7 +530,7 @@ def beat(_):
 
 
 glib.g_timeout_add(10000, beat, None)
-for extra in ("tile-home-keys", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd"):
+for extra in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd"):
     scripting().unloadScript(extra)
 # KWin's own animations would run on top of ours. The minimize ones could even get
 # stuck when a window is brought straight back, leaving it drawn at its old size.
@@ -494,6 +542,7 @@ load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
 load("tile-home-tray", "tray.qml")
 load("tile-home-osd", "osd.qml")
+ring.use(False)          # in case the last run ended in the middle of cursor mode
 pads.start()
 shell.app_keys()
 # Plasma registers its shortcuts whenever it starts, which at login may be after us.

@@ -4,7 +4,7 @@ extends Control
 const HALO_PULL := 22.0     # how eagerly the frame follows the selection
 const BALL := 15.0          # radius of the frame as a ball in flight
 const BALL_PULL := 21.0
-const ROLL_SHRINK := 0.07   # seconds to become a ball, in the step by step style
+const ROLL_SHRINK := 0.03   # seconds to become a ball, in the step by step style
 const ROLL_TIME := 0.12     # seconds to cross over
 const FRAMES := [["steps", "その場で縮んで、転がって、弾ける"], ["ball", "縮みながら飛んで、弾ける"], ["slide", "枠のまま滑る"]]
 const FLY := 0.32            # seconds a tile takes to become an app, and back
