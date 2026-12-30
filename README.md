@@ -110,6 +110,11 @@
 - 画像・ビデオ・音楽・ドキュメント・ダウンロード・デスクトップと、タグを付けたファイル（場所は問わない）が出る。テキストとZIPは出さない。
 - 表紙は `backend/previews.py`。3Dは `model.gd` が描く（glb / gltf / fbx は直接、obj / stl / ply は三角形にしてから。blend は中の小さい絵）。xls / doc / ppt の古い形式はアイコンだけ。
 
+## Alt+Tabとファイル画面
+
+- ファイルとギャラリーは、開いている間（Esc / もどるで抜けるまで。Superでホームへ行っても残る）Alt+Tabに出る。最後に見たほう1つだけ。
+- 中身はTile Homeのウィンドウなので、`shell.js` の `inside` があるときだけ `skipSwitcher` を外す。名前はタイトルの `#` の後ろ（`main.gd` の `caption`）。下のバーを押しただけのときと区別するため、`chosen` を受けた `main.gd` が直前のクリックを見て決める。確認は `tests/alttab.sh`。
+
 ## アプリの一覧
 
 - `shell.py` の `watch_apps` が3秒ごとに `applications` フォルダーとSteamのゲームを見て、増減が落ち着いたら `apps` を送る。`main.gd` の `reload_apps` が、選んでいる位置を保って一覧とホームを作り直す（メニューが開いていれば閉じてから）。確認は `tests/install.sh`。

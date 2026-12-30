@@ -16,6 +16,8 @@ const bornAt = {};
 let osk = false;      // the on-screen keyboard is open
 let floatOn = false;
 let hoverSlot = -1, hoverFrom = {x: 0, y: 0};
+let inside = "";     // Tile Home's own page (files, photos) that Alt+Tab offers like an app
+let goneAt = 0;
 const saved = {};    // window id -> look before Tile Home changed it
 const tracked = {};
 const lifted = {};   // dialogs kept in front
@@ -226,7 +228,7 @@ function cover(on) {
     // KDE panels sit in the "above" layer. Tile Home joins that layer and is raised
     // over them; the panels themselves and their settings are left alone.
     const h = homeWindow();
-    if (h) { h.keepAbove = on; h.skipSwitcher = on && !home; }
+    if (h) { h.keepAbove = on; h.skipSwitcher = on && !home && !inside; }
 }
 
 function stage(w) {
@@ -415,7 +417,13 @@ function activated(w) {
     if (!home && cur && id(w) !== curId && (cur.deleted || cur.minimized)) return;
     if (isHome(w)) {
         // A click on the bottom bar: hand focus straight back to the app.
-        if (!home && cur) { raiseStage(); workspace.activeWindow = cur; }
+        // Alt+Tab to an open page looks the same from here, so Tile Home is asked which it was.
+        if (!home && cur) {
+            raiseStage();
+            workspace.activeWindow = cur;
+            // Not when KWin only brought it up because a window, such as a dialog, has closed.
+            if (inside) later(80, () => { if (Date.now() - goneAt > 250) emit({ev: "chosen"}); });
+        }
         else if (!home) goHome();
     } else if (isApp(w)) {
         track(w);
@@ -425,6 +433,7 @@ function activated(w) {
 
 function removed(w) {
     const k = id(w);
+    if (w.pid > 0 && !w.popupWindow) goneAt = Date.now();
     delete saved[k];
     delete big[k];
     delete bornAt[k];
@@ -463,6 +472,7 @@ let closedAt = 0;
 function command(c) {
     const i = c.indexOf(":"), name = i < 0 ? c : c.slice(0, i), arg = i < 0 ? "" : c.slice(i + 1);
     if (name === "home") goHome();
+    else if (name === "open") { inside = arg; if (!paused) cover(true); }
     else if (name === "osk") osk = arg === "1";
     else if (name === "rim") {
         if ((arg === "1") === rimOn) return;

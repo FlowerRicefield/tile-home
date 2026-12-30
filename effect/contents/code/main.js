@@ -42,7 +42,7 @@ function travel(w, from, to, ms) {
 
 function shutter() {
     // How long the "camera" stays open, in ms. The last number of the title; 0 while the user drags.
-    const h = homeWindow(), m = h && / [<>].*,([\d.]+)$/.exec(h.caption);
+    const h = homeWindow(), m = h && / [<>][-\d.,]*,([\d.]+)/.exec(h.caption);
     return m ? Number(m[1]) : 0;
 }
 

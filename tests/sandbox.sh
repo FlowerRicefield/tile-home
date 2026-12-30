@@ -8,6 +8,7 @@ if [ -z "$INNER" ]; then
 	T=$(mktemp -d "${TMPDIR:-$HOME/.cache}/sandbox.XXXX"); H=$T/home
 	mkdir -p $T/run $T/data/kwin/effects $T/config $T/cache $H; chmod 700 $T/run
 	cp -r effect $T/data/kwin/effects/tile_home_motion
+	mkdir -p $T/data/kwin/tabbox; cp -r tabbox $T/data/kwin/tabbox/tile_home; printf '[TabBox]\nLayoutName=tile_home\n' > $T/config/kwinrc
 	INNER=$(realpath "$1") T=$T H=$H XDG_RUNTIME_DIR=$T/run XDG_DATA_HOME=$T/data XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache \
 	TILE_HOME_FILES=$H TILE_HOME_CACHE=$T/cache/tile-home TILE_HOME_PAD=$T/pad KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
 	QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES='kwin_scripting.debug=true;js.debug=true' \

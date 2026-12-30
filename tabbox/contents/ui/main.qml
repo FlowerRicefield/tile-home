@@ -68,6 +68,10 @@ KWin.TabBoxSwitcher {
                 required property var model
                 readonly property bool on: ListView.isCurrentItem
                 readonly property bool isHome: String(model.caption).startsWith("Tile Home")
+                // Tile Home's own page that is open, and whether an app covers it right now (main.gd: caption).
+                readonly property string page: isHome ? (/#(.+)$/.exec(String(model.caption)) || ["", ""])[1] : ""
+                readonly property string pageIcon: page === "ギャラリー" ? "folder-pictures" : page ? "folder" : ""
+                readonly property bool covered: page !== "" && / [<>|]/.test(String(model.caption))
                 width: win.cell
                 height: list.height
                 Rectangle {
@@ -82,6 +86,14 @@ KWin.TabBoxSwitcher {
                         anchors.fill: parent
                         anchors.margins: 16 * win.k
                         wId: tile.model.windowId
+                        visible: !tile.covered
+                    }
+                    Kirigami.Icon {
+                        anchors.centerIn: parent
+                        width: 128 * win.k
+                        height: width
+                        source: tile.pageIcon
+                        visible: tile.covered
                     }
                 }
                 Rectangle {
@@ -100,14 +112,14 @@ KWin.TabBoxSwitcher {
                     anchors.topMargin: 22 * win.k
                     width: 44 * win.k
                     height: width
-                    source: tile.model.icon
+                    source: tile.pageIcon || tile.model.icon
                 }
                 Text {
                     anchors.left: icon.right
                     anchors.leftMargin: 12 * win.k
                     anchors.right: card.right
                     anchors.verticalCenter: icon.verticalCenter
-                    text: tile.isHome ? "ホーム" : tile.model.caption
+                    text: tile.isHome ? (tile.page || "ホーム") : tile.model.caption
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: tile.on ? "#ffffff" : "#a9a9b2"

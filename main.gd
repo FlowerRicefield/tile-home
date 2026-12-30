@@ -77,6 +77,8 @@ var stage_title := ""
 var stage_tween: Tween
 var stage_n := 0
 var pipe: FileAccess
+var opened := ""              # "files" or "photos" once visited: listed in Alt+Tab until left with "back"
+var clicked_at := -10000      # last mouse press on Tile Home itself, ms
 var shift := false             # the last press was with Shift
 var banding := false           # files are being chosen with a rectangle
 var browser := ""              # desktop file of the default browser
@@ -285,6 +287,8 @@ func act(a: String) -> void:
 	get_viewport().push_input(e)
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed:
+		clicked_at = Time.get_ticks_msec()
 	if e is InputEventJoypadButton:
 		get_viewport().set_input_as_handled()
 		if not pad_ok(e.device):
@@ -450,7 +454,13 @@ func back() -> void:
 		sound("back")
 	elif page != "home":
 		sound("back")
+		close_page()
 		go("home")
+
+func close_page() -> void:
+	if page == opened:
+		opened = ""
+		cmd("open:")
 
 func options() -> void:
 	var f := get_viewport().gui_get_focus_owner()
@@ -520,6 +530,13 @@ func go(p: String) -> void:
 	if page == "clips" and p != "clips":
 		lib.clips.back_to = ""
 	page = p
+	if OS.get_environment("TILE_HOME_LOG") != "":
+		print("PAGE ", p)
+	if p in ["files", "photos"]:
+		opened = p
+		cmd("open:" + p)
+	if p != "stage":
+		caption("")
 	cmd("where:" + p)
 	for k in pages:
 		pages[k].visible = k == p
@@ -1412,6 +1429,7 @@ func shell_ended() -> void:
 	if closing:
 		return
 	start_shell()
+	cmd("open:" + opened)
 	cmd("where:" + page)
 
 func cmd(c: String) -> void:
@@ -1460,7 +1478,7 @@ func on_shell(e: Dictionary) -> void:
 				# The line between two apps (osd.qml) is being dragged: the effect must not animate each step.
 				dividing = not dividing
 				if dividing:
-					DisplayServer.window_set_title("Tile Home |")
+					caption(" |")
 				else:
 					get_tree().create_timer(0.3).timeout.connect(func():
 						if page == "stage" and not dividing:
@@ -1499,6 +1517,7 @@ func on_shell(e: Dictionary) -> void:
 					lib.clips.set_words("")
 					back()
 				else:
+					close_page()
 					go("home")
 			else:
 				if e.page == "clips" and lib.has("clips"):
@@ -1516,6 +1535,10 @@ func on_shell(e: Dictionary) -> void:
 		"home":
 			if page == "stage":
 				leave_stage(e.get("closed", false))
+		"chosen":
+			# Tile Home got the focus while an app shows: Alt+Tab, or only a click on the bar.
+			if page == "stage" and opened != "" and Time.get_ticks_msec() - clicked_at > 500:
+				cmd("page:" + opened)
 		"again":
 			home_key()
 		"list":
@@ -1585,9 +1608,14 @@ func place(c: Item, r: Rect2) -> void:
 func card_rect(r: Rect2) -> void:
 	place(card, r)
 
+func caption(t: String) -> void:
+	# The part after # is what Alt+Tab calls this window (tabbox/); on other pages it is home.
+	var n: String = {files = "ファイル", photos = "ギャラリー"}.get(opened, "")
+	DisplayServer.window_set_title("Tile Home" + t + (" #" + n if n != "" and page in ["stage", opened] else ""))
+
 func tell(sign: String, r: Rect2, sec: float) -> void:
 	# The KWin effect reads this to move the app's window along with our card (effect/).
-	DisplayServer.window_set_title("Tile Home %s%.4f,%.4f,%.4f,%.4f,%d,%.3f" % [sign, r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y, int(sec * 1000), shutter() * 1000])
+	caption(" %s%.4f,%.4f,%.4f,%.4f,%d,%.3f" % [sign, r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y, int(sec * 1000), shutter() * 1000])
 
 func tile_of(a: Dictionary) -> Item:
 	for t in tiles:
@@ -1934,7 +1962,7 @@ func leave_stage(returning := true) -> void:
 	came_from = ""
 	pages[dest].focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 	go(dest)
-	DisplayServer.window_set_title("Tile Home")
+	caption("")
 	stage_id = ""
 	pages.stage.visible = true
 	stage_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
