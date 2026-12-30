@@ -4,6 +4,7 @@
 When the UI goes away, stdin closes and every window is put back as it was.
 """
 import ctypes
+import faulthandler
 import hashlib
 import json
 import os
@@ -27,6 +28,24 @@ import tray
 
 NAME = "org.tilehome.Shell"
 HERE = os.path.dirname(os.path.abspath(__file__))
+LOG = os.path.join(th.CACHE, "shell.log")
+PAUSED = os.path.join(th.CACHE, "paused")     # KWin effects to put back, also after a crash
+
+
+def keep_log():
+    """Nobody reads our stderr, so errors go to a file."""
+    try:
+        os.makedirs(th.CACHE, exist_ok=True)
+        big = os.path.exists(LOG) and os.path.getsize(LOG) > 200000
+        f = open(LOG, "w" if big else "a", buffering=1)
+        os.dup2(f.fileno(), 2)
+        faulthandler.enable()
+        print(time.strftime("== %Y-%m-%d %H:%M:%S started, pid ") + str(os.getpid()), file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
+keep_log()
 glib = ctypes.CDLL("libglib-2.0.so.0")
 glib.g_main_loop_new.restype = ctypes.c_void_p
 glib.g_main_loop_run.argtypes = [ctypes.c_void_p]
@@ -502,6 +521,8 @@ def finish():
     effect("unloadEffect", "tile_home_motion")
     for name in paused:
         effect("loadEffect", name)
+    if os.path.exists(PAUSED):
+        os.remove(PAUSED)
     for name in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
@@ -556,6 +577,12 @@ for extra in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-q
 # KWin's own animations would run on top of ours. The minimize ones could even get
 # stuck when a window is brought straight back, leaving it drawn at its old size.
 paused = [n for n in ("maximize", "squash", "magiclamp") if effect("isEffectLoaded", n)]
+try:
+    paused += [n for n in open(PAUSED).read().split() if n not in paused]    # the last run crashed
+except OSError:
+    pass
+with open(PAUSED, "w") as f:
+    f.write(" ".join(paused))
 for n in paused:
     effect("unloadEffect", n)
 effect("loadEffect", "tile_home_motion")

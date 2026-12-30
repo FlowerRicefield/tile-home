@@ -7,6 +7,7 @@ import subprocess
 import cairo
 import dbus
 import dbus.lowlevel
+import dbus.mainloop
 
 NAME = "TileHomeRing"
 HOME = os.path.expanduser("~")
@@ -85,7 +86,8 @@ def use(on):
         except OSError:
             old = ""
         config("kwriteconfig6", *([old] if old else ["--delete"]))
-    bus = dbus.SessionBus(private=True)
+    # Kept off the main loop: there, libdbus ends the whole process when a connection is closed.
+    bus = dbus.SessionBus(private=True, mainloop=dbus.mainloop.NULL_MAIN_LOOP)
     m = dbus.lowlevel.SignalMessage("/KGlobalSettings", "org.kde.KGlobalSettings", "notifyChange")
     m.append(dbus.Int32(5), dbus.Int32(0))       # 5: the cursor changed
     bus.send_message(m)

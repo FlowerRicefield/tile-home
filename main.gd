@@ -78,6 +78,9 @@ var stage_tween: Tween
 var stage_n := 0
 var pipe: FileAccess
 var pipe_thread: Thread
+var shell_pid := 0
+var shell_falls: Array = []    # when shell.py ended by itself
+var closing := false
 var pad_dir := Vector2i.ZERO
 var pad_t := 0.0
 var players := {}
@@ -193,6 +196,7 @@ func _ready() -> void:
 	t.start()
 
 func _exit_tree() -> void:
+	closing = true
 	if pipe_thread:
 		cmd("quit")
 		pipe_thread.wait_to_finish()
@@ -1339,20 +1343,47 @@ func start_shell() -> void:
 	if d.is_empty():
 		return
 	pipe = d.stdio
+	shell_pid = d.pid
 	pipe_thread = Thread.new()
+	var from := pipe
 	pipe_thread.start(func():
-		while pipe.is_open():
-			var l := pipe.get_line()
+		while from.is_open():
+			var l := from.get_line()
 			if l == "":
-				if pipe.eof_reached() or pipe.get_error() != OK:
+				if from.eof_reached() or from.get_error() != OK:
 					break
 				continue
 			var e = JSON.parse_string(l)
 			if e is Dictionary:
-				on_shell.call_deferred(e))
+				on_shell.call_deferred(e)
+		shell_ended.call_deferred())
 	send_pad()
 	if cfg.superkey:
 		cmd("super:1")
+
+# Without shell.py neither the Super key nor pads work, so it is started again. Its errors
+# are in ~/.cache/tile-home/shell.log.
+func shell_ended() -> void:
+	if closing or not pipe_thread:
+		return
+	pipe_thread.wait_to_finish()
+	pipe_thread = null
+	pipe = null
+	OS.is_process_running(shell_pid)    # clears the finished process away
+	cursor_on = false
+	hints.queue_redraw()
+	top.queue_redraw()
+	var now := Time.get_ticks_msec()
+	shell_falls = shell_falls.filter(func(t): return now - t < 60000)
+	shell_falls.append(now)
+	if shell_falls.size() > 5:
+		push_error("shell.py keeps ending; see ~/.cache/tile-home/shell.log")
+		return
+	await get_tree().create_timer(0.5).timeout
+	if closing:
+		return
+	start_shell()
+	cmd("where:" + page)
 
 func cmd(c: String) -> void:
 	if pipe:

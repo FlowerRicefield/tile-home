@@ -90,3 +90,9 @@
 
 - アプリの右上の角にマウスを0.13秒置くと `float.qml` のボタン（ホームへ、大きく / 戻す、閉じる）が出る。2画面では使っている側の角。全画面のアプリでは出さない。下のバーに閉じるボタンはない。
 - X11のアプリ（Hermesなど）は開くときに `keepAbove` を自分で外し、ホームの後ろに隠れたままになる。`shell.js` の `hold` が付け直す。表示の確認はWaylandとX11の両方で行う。
+
+## 裏方（shell.py）が落ちたとき
+
+- Superキーとコントローラーは `shell.py` が受け持つ。落ちると `main.gd` の `shell_ended` が0.5秒後に起動し直す（1分に5回まで）。エラーは `~/.cache/tile-home/shell.log`。確認は `bash tests/recover.sh`。
+- 一時的なDBus接続は必ず `mainloop=dbus.mainloop.NULL_MAIN_LOOP` で作る。メインループにつないだまま閉じると、libdbus がプロセスごと終了させる（終了コード1）。
+- Tile Homeから開いたアプリは同じ systemd サービスに入る。`KillMode=process`（`install.sh` が設定）がないと、再起動で全部閉じる。

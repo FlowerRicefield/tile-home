@@ -21,7 +21,7 @@ import files
 import wm
 
 HOME = os.path.expanduser("~")
-CACHE = os.path.join(HOME, ".cache", "tile-home")
+CACHE = os.environ.get("TILE_HOME_CACHE") or os.path.join(HOME, ".cache", "tile-home")
 STEAM_ROOT = os.path.join(HOME, ".var/app/com.valvesoftware.Steam/.local/share/Steam")
 if not os.path.isdir(STEAM_ROOT):
     STEAM_ROOT = os.path.join(HOME, ".local/share/Steam")

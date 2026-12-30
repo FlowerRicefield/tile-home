@@ -23,6 +23,11 @@ Categories=Utility;
 StartupNotify=false
 X-KDE-Shortcuts=Meta+H
 EOF
+# Apps opened from Tile Home live in its service: restarting it must not close them.
+U="$HOME/.config/systemd/user/app-tile\\x2dhome@autostart.service.d"
+mkdir -p "$U"
+printf '# Stopping Tile Home must not close the apps that were opened from it.\n[Service]\nKillMode=process\n' > "$U/keep-apps.conf"
+systemctl --user daemon-reload || true
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
 # Alt+Tab look (KWin keeps handling the keys)
 # A running KWin keeps using a layout it has loaded, so each version gets its own name.
