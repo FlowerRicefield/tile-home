@@ -10,7 +10,7 @@ if [ -z "$INNER" ]; then
 	printf '[Groups/0]\nName=d\nDefault Layout=us\nDefaultIM=mozc\n[Groups/0/Items/0]\nName=keyboard-us\n[Groups/0/Items/1]\nName=mozc\n[GroupOrder]\n0=d\n' > $T/config/fcitx5/profile
 	printf '[Wayland]\nInputMethod[$e]=/usr/share/applications/org.fcitx.Fcitx5.desktop\n' > $T/config/kwinrc
 	env HOME=$T/home INNER=${1:-kwrite} T=$T TILE_HOME_CLIPS=$T/clips XDG_RUNTIME_DIR=$T/run XDG_DATA_HOME=$T/data XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache QT_IM_MODULE= \
-	KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 timeout 150 dbus-run-session -- kwin_wayland --virtual --width 1920 --height 1080 \
+	KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 timeout 220 dbus-run-session -- kwin_wayland --virtual --width 1920 --height 1080 \
 	--xwayland --no-lockscreen --socket wayland-typing --exit-with-session "env WAYLAND_DISPLAY=wayland-typing bash $R/tests/typing.sh" > $T/kwin.log 2>&1
 	cat $T/result; echo "logs: $T"
 	for p in $(pgrep -u "$(id -u)" 'fcitx5|mozc_server|kwrite|python3|electron'); do   # Mozc's server outlives its session
@@ -62,6 +62,17 @@ new; k 31 23 34; alt 2; save; is "latin: Alt+1 replaces what was typed" "$(memo)
 new; ctl 57; k 30 23 31 30; $V shot:$T/t2.png; alt 2; save; is "kana being converted" "$(memo)" "お世話になっております。"
 new; k 34 23 44 23 19 24; $V shot:$T/t3.png; alt 2; save; is "several lines through the clipboard" "$(tr '\n' '/' < $T/home/memo.md | sed 's|/.*||')" "## 議事録"
 new; k 21 30 48 23; $V shot:$T/t4.png; k 28; save; is "other words are left alone" "$(memo)" "やび"
+# Files by their sort, in Japanese and in Latin letters. Pasted into KWrite they show as their address.
+cp $T/p.png "$T/home/設計図 A.pdf"; cp $T/p.png $T/home/theme.mp3; cp $T/p.png $T/home/pack.zip
+for f in "設計図 A.pdf" theme.mp3 pack.zip; do $C files "{\"paths\":[\"$T/home/$f\"]}" >/dev/null; sleep .3; done
+sort_(){ n=$1 want=$2; shift 2; new; k "$@"; $V "shot:$T/$n.png"; alt 2; save; is "$n" "$(memo | grep -o "$want" | head -1)" "$want"; new; k 28 28; new; }
+ctl 57; sort_ "pdf typed latin" "A.pdf" 25 32 33; sort_ "zip typed latin" pack.zip 44 23 25; sort_ "mp3 typed latin" theme.mp3 50 25 4
+ctl 57; sort_ "pdf in japanese mode" "A.pdf" 25 32 33; sort_ "zip in japanese mode" pack.zip 44 23 25; sort_ ongaku theme.mp3 24 49 34 30 37 22
+sort_ "ongaku converted" theme.mp3 24 49 34 30 37 22 57
+new; k 32 24 22; alt 2; k 28; save; is "dou: nothing" "$(memo)" "どう"; new
+mv $T/home/pack.zip $T/home/gone; $C set '{"name":"suggest","on":true}' >/dev/null; new; k 44 23 25; $V shot:$T/gone.png; alt 2; k 28; save; is "a file that is gone" "$(memo | grep -c pack.zip)" 0; new
+is "nothing doubled" "$(names | tr '|' '\n' | grep -c '^files:theme')" 1
+
 # With Caps Lock (58) and Num Lock (69) on.
 for l in 58 69; do
 	k $l; new; ctl 57; k 31 23 34; alt 2; save; is "latin, lock key $l" "$(memo)" "FlowerRicefield"

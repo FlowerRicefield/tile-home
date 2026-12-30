@@ -434,6 +434,7 @@ func menu(e: Dictionary) -> void:
 	if photos:
 		if one:
 			b.append(["入っているフォルダーを見る", func(): m.lib.files.reveal(e.id), false])
+		b.append(["コピー", take.bind("copy", list), false])
 	else:
 		if clip.size():
 			b.append(["ここに貼り付ける（%s）" % short(clip.name), paste, false])
@@ -577,7 +578,12 @@ func take(op: String, list: Array) -> void:
 	clip = {op = op, paths = list.map(func(x): return x.id), name = list[0].name if list.size() == 1 else "%d個" % list.size()}
 	marks.clear()
 	show_marks()
-	m.toast("入れたいフォルダーを開いて、メニューから「ここに貼り付ける」を選んでください")
+	if op == "move":
+		m.toast("入れたいフォルダーを開いて、メニューから「ここに貼り付ける」を選んでください")
+		return
+	# On the real clipboard too, for other apps and the suggestions while typing.
+	m.api(["clips", "files", JSON.stringify({paths = clip.paths})], func(d):
+		m.toast("コピーしました。ほかのアプリでは Ctrl+V、フォルダーではメニューの「ここに貼り付ける」" if d.get("ok", false) else "コピーしました。フォルダーのメニューから「ここに貼り付ける」を選んでください"))
 
 func paste() -> void:
 	var c := clip

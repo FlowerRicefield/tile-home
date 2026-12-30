@@ -158,6 +158,32 @@ def name(r):
     return ("画像 " if r["kind"] == "image" else "データ ") + day(r["used"])
 
 
+# What people call each sort of file. The endings (zip, mp3) are added as they are.
+WORDS = {
+    "image": "画像 がぞう 写真 しゃしん image", "video": "動画 どうが ビデオ びでお video", "audio": "音楽 おんがく 曲 きょく 音声 おんせい オーディオ music",
+    "pdf": "PDF ぴーでぃーえふ", "archive": "zip じｐ じっぷ ジップ 圧縮 あっしゅく", "doc": "文書 ぶんしょ ワード わーど word",
+    "sheet": "表計算 ひょうけいさん エクセル えくせる excel", "slides": "スライド すらいど パワーポイント ぱわーぽいんと powerpoint",
+    "note": "ノート のーと マークダウン まーくだうん markdown", "model": "3D すりーでぃー モデル もでる model", "text": "テキスト てきすと text",
+    "folder": "フォルダー ふぉるだ folder"}
+
+
+def words(r):
+    """Words for the sort of thing it is, marked so that they only count once (nearly) typed out."""
+    if r["kind"] == "image":
+        return ["\x01" + w for w in WORDS["image"].split()]
+    if r["kind"] != "files":
+        return []
+    import files
+    res = ["ファイル", "ふぁいる"]
+    for p in r["text"].split("\n")[:20]:
+        kind = "folder" if os.path.isdir(p) else files.kind_of(p)
+        res += WORDS.get(kind, "").split()
+        ext = os.path.splitext(p)[1][1:]
+        if ext and kind != "folder":
+            res.append(ext)
+    return ["\x01" + w for w in dict.fromkeys(res)]
+
+
 def index(c):
     """What the input method add-on may suggest while typing (fcitx/suggest.cpp reads it).
     One line each: id, how to paste, label, text to type, then what to look for."""
@@ -168,9 +194,10 @@ def index(c):
             label = name(r)
             keys = [k for k in re.split(r"[、,\s]+", r["reading"]) if k]
             keys.append(label)
-            if r["kind"] == "image":
-                keys += ["がぞう", "画像"]
+            keys += words(r)
             if r["kind"] == "files":
+                if not any(os.path.lexists(p) for p in r["text"].split("\n")):
+                    continue                    # deleted or moved since
                 keys += [os.path.basename(p) for p in r["text"].split("\n")[:5]]
             # A line break typed into a chat or a terminal would send it, so such text goes through the clipboard.
             typed = r["kind"] == "text" and len(r["text"]) <= 2000 and not re.search(r"[\n\t]", r["text"].strip("\n")) and not \
@@ -362,6 +389,10 @@ def daemon():
                 with lock:
                     c = db()
                     if op == "copy":
+                        r = c.execute("select * from clips where id=?", (int(arg),)).fetchone()
+                        if r and r["kind"] == "files" and not any(os.path.lexists(p) for p in r["text"].split("\n")):
+                            index(c)
+                            raise ValueError("the files are gone")
                         board.own(read(int(arg)))
                         c.execute("update clips set used=? where id=?", (time.time(), int(arg)))
                         c.commit()
@@ -414,6 +445,15 @@ def command(op, a):
         return {"clips": res, "history": setting(c, "history") == "1", "suggest": setting(c, "suggest") == "1"}
     if op == "copy":
         return {"ok": tell("copy " + str(int(a["id"])))}
+    if op == "files":                    # copied on the files page or in the gallery
+        uris = ["file://" + urllib.parse.quote(p) for p in a["paths"]]
+        i = put(c, {"text/uri-list": "".join(u + "\r\n" for u in uris).encode(), "text/plain": "\n".join(a["paths"]).encode(),
+                    "x-special/gnome-copied-files": "\n".join(["copy", *uris]).encode()})
+        ok = tell("copy " + str(i))
+        if setting(c, "history") != "1" and not c.execute("select template from clips where id=?", (i,)).fetchone()[0]:
+            drop(c, [i])                 # still on the clipboard, but not remembered
+            tell("index")
+        return {"ok": ok}
     if op == "full":
         r = c.execute("select * from clips where id=?", (int(a["id"]),)).fetchone()
         return {"ok": bool(r), "text": r["text"] if r else ""}

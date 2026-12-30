@@ -59,6 +59,7 @@ struct Clip {
     std::string id, label, text;
     bool type = false, templ = false;
     std::vector<U32> keys;
+    std::vector<U32> words;        // 画像, PDF: what sort of thing it is
 };
 
 struct State : public InputContextProperty {
@@ -114,7 +115,10 @@ private:
             if (p.size() < 6) continue;
             Clip c;
             c.id = p[0]; c.type = p[1] == "type"; c.label = p[2]; c.text = p[3]; c.templ = p[4] == "t";
-            for (size_t i = 5; i < p.size(); i++) if (auto k = fold(wide(p[i])); !k.empty()) c.keys.push_back(k);
+            for (size_t i = 5; i < p.size(); i++) {
+                bool word = !p[i].empty() && p[i][0] == 1;
+                if (auto k = fold(wide(word ? p[i].substr(1) : p[i])); !k.empty()) (word ? c.words : c.keys).push_back(k);
+            }
             clips_.push_back(std::move(c));
         }
     }
@@ -140,8 +144,10 @@ private:
             if (std::none_of(end.begin(), end.end(), letter)) continue;
             for (auto &c : clips_) {
                 if (out.size() >= 3) break;
-                for (auto &k : c.keys)
-                    if (k.compare(0, n, end) == 0 && !(c.type && fold(wide(c.text)) == end)) { out.push_back(c); break; }
+                if (std::any_of(c.keys.begin(), c.keys.end(), [&](auto &k) { return k.compare(0, n, end) == 0; }) ? !(c.type && fold(wide(c.text)) == end)
+                    // どう is the start of so much else than 動画: these want three letters, or the whole word.
+                    : std::any_of(c.words.begin(), c.words.end(), [&](auto &k) { return k == end || (n >= 3 && !ascii && k.compare(0, n, end) == 0); }))
+                    out.push_back(c);
             }
             if (!out.empty()) return n;
         }
@@ -159,11 +165,13 @@ private:
         auto pre = wide(p.clientPreedit().toString());
         if (pre.empty()) pre = wide(p.preedit().toString());
         s->preedit = !pre.empty();
-        // A Latin letter at the end of kana is half a syllable: あいs
-        if (s->preedit && pre.size() > 1 && !latin(pre[0]))
-            while (!pre.empty() && (latin(pre.back()) || (pre.back() >= 0xFF21 && pre.back() <= 0xFF5A))) pre.pop_back();
         if (!s->preedit && p.candidateList()) return;          // another menu is open
         s->length = find(s->preedit ? pre : s->typed, s->preedit, s->shown);
+        // A Latin letter at the end of kana is half a syllable: あいs. As it is comes first, for じp (zip).
+        if (s->shown.empty() && s->preedit && !latin(fold(pre)[0])) {
+            while (!pre.empty() && latin(fold(pre).back())) pre.pop_back();
+            s->length = find(pre, true, s->shown);
+        }
         if (s->shown.empty()) return;
         Text t;
         for (size_t i = 0; i < s->shown.size(); i++) {

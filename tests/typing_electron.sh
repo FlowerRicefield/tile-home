@@ -11,6 +11,7 @@ for p in wayland x11; do
 	new; : > $T/$p.log; k 34 23 44 23 19 24; alt 2; is "$p: several lines" "$(last | sed 's/\(\\n\)*- /|- /')" 'TEXT "## 議事録|- 日時:"'; grep -a "^KEY\|^PASTE" $T/$p.log | tail -8 | paste -sd' '
 	new; k 34 30 44 24 22; k 28; k 28; : > $T/$p.log; k 34 30 44 24 22; k 28; $V key+56 key+2 key-2 wait:.4; echo "Alt still down: $(grep -ac PASTE $T/$p.log) pastes"; $V key-56 wait:.5
 	k 28 28; new; k 58; : > $T/$p.log; k 34 30 44 24 22; alt 2; is "$p: picture with Caps Lock" "$(last | sed 's/\\n//g')" 'TEXT "<image>"'; grep -a "^KEY\|^PASTE" $T/$p.log | tail -3 | paste -sd' '; k 58
+	cp $T/p.png $T/home/book.pdf; $C files "{\"paths\":[\"$T/home/book.pdf\"]}" >/dev/null; k 28 28; new; : > $T/$p.log; k 25 32 33; alt 2; is "$p: PDF file" "$(last | sed 's/\\\\n//g')" 'TEXT "<image>"'; grep -a "^PASTE" $T/$p.log | tail -1
 	kill $A; sleep 2
 done
 cat $T/clips.log
