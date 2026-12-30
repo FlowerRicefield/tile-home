@@ -159,7 +159,9 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 	var mixed: bool = list.any(func(e): return e.get("project", "") != project)
 	if mixed:
 		project = ""
-	var p := panel(m, "タグとプロジェクト（%s）" % (list[0].name if list.size() == 1 else "%d個" % list.size()), Vector2(1160, 760))
+	var folders: bool = list.any(func(e): return e.kind == "folder")
+	var h := 836.0 if folders else 760.0
+	var p := panel(m, "タグとプロジェクト（%s）" % (list[0].name if list.size() == 1 else "%d個" % list.size()), Vector2(1160, h))
 	p.add_child(words(m, "タグ（「、」か「,」で区切る）", Rect2(60, 108, 1000, 34), 22))
 	var tags := field(m, p, Rect2(60, 146, 1040, 76), "、".join(had), "例: 旅行、仕事")
 	p.add_child(words(m, "プロジェクトID", Rect2(60, 354, 1000, 34), 22))
@@ -187,20 +189,32 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 				i.queue_redraw())
 			x += w + 10
 	for s in sync: s.call()
+	var deep := {on = folders}
+	if folders:
+		deep.item = button(m, p, Rect2(60, 568, 1040, 64), "", func():
+			deep.on = not deep.on
+			i_show(deep.item, deep.on), "tab")
+		i_show(deep.item, deep.on)
 	var ok := func():
 		var now := split_tags(tags.text)
 		var to = proj.text.strip_edges()
-		if to == project:
+		# Into the folders goes all that is written here, also what the folder itself has already.
+		if to == project and not (deep.on and to != ""):
 			to = null
 		m.close_overlay()
-		done.call({add = now.filter(func(t): return not t in had), remove = had.filter(func(t): return not t in now), project = to})
+		done.call({deep = deep.on, add = now if deep.on else now.filter(func(t): return not t in had), remove = had.filter(func(t): return not t in now), project = to})
 	for e in [tags, proj]:
 		e.text_changed.connect(func(_t): for s in sync: s.call())
 		e.text_submitted.connect(func(_t): ok.call())
-	button(m, p, Rect2(60, 620, 500, 84), "やめる", func(): m.close_overlay())
-	button(m, p, Rect2(600, 620, 500, 84), "決定", ok)
+	button(m, p, Rect2(60, h - 140, 500, 84), "やめる", func(): m.close_overlay())
+	button(m, p, Rect2(600, h - 140, 500, 84), "決定", ok)
 	tags.grab_focus()
 	tags.caret_column = tags.text.length()
+
+static func i_show(i: Item, on: bool) -> void:
+	i.title = ("✓  " if on else "") + "フォルダーの中身すべてにも付ける"
+	i.selected = on
+	i.queue_redraw()
 
 # --- finding things in the gallery
 

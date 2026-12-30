@@ -102,7 +102,7 @@
 
 - 余白やファイルの上からドラッグで範囲選択（端で自動スクロール）、Ctrl / Shift+クリック、Ctrl+A。選択中は決定ボタンでも付け外しでき、Escでやめる。選んだものの上でメニューを開くと全部が対象になる。
 - `backend/files.py` の `many()` がまとめて処理する。名前の変更は全部成功か全部元どおり（入れかえも可）。変換とZIPは一時名で作り、終わってから正しい名前にする。上書きはしない。
-- タグは `user.xdg.tags`（Dolphinと共通）、プロジェクトIDは `user.tile-home.project`。どちらもファイルの拡張属性なので、名前の変更や移動では消えない。ZIPやスマホ送信、FATのUSBでは消える。使った名前の一覧とタグ付きファイルの場所は `~/.config/tile-home/labels.json`。
+- タグは `user.xdg.tags`（Dolphinと共通）、プロジェクトIDは `user.tile-home.project`。どちらもファイルの拡張属性なので、名前の変更や移動では消えない。ZIPやスマホ送信、FATのUSBでは消える。フォルダーに付けるときは中身にも付ける（`label(deep)`。隠しファイル、`.git`、`node_modules` は除く。あとから入れたファイルには付かない）。使った名前の一覧とタグ付きファイルの場所は `~/.config/tile-home/labels.json`。
 - `OS.execute` は引数をエスケープせずシェルに渡す。必ず `api()` を通す（`tests/names.sh`）。
 
 ## ギャラリー

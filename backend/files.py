@@ -106,22 +106,41 @@ def set_attr(path, name, value):
         os.removexattr(path, name)
 
 
-def label(paths, add, remove, project):
-    """project None: leave as it is."""
-    for p in paths:
-        tags = [t for t in labels(p).get("tags", []) if t not in remove]
-        set_attr(p, TAGS, ",".join(tags + [t for t in add if t not in tags]))
-        if project is not None:
-            set_attr(p, PROJECT, project)
+def inside(folder):
+    """Everything in a folder, except hidden things and what tools put there (.git, node_modules)."""
+    for dp, dns, fns in os.walk(folder):
+        dns[:] = [d for d in dns if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
+        for n in dns + fns:
+            p = os.path.join(dp, n)
+            if not n.startswith(".") and not os.path.islink(p):
+                yield p
+
+
+def label(paths, add, remove, project, deep=False):
+    """project None: leave as it is. deep: what is in the folders too."""
+    every = list(dict.fromkeys([*paths, *(q for p in paths if deep and os.path.isdir(p) and not os.path.islink(p) for q in inside(p))]))
+    done, error = [], None
+    for p in every:
+        try:
+            tags = [t for t in labels(p).get("tags", []) if t not in remove]
+            set_attr(p, TAGS, ",".join(tags + [t for t in add if t not in tags]))
+            if project is not None:
+                set_attr(p, PROJECT, project)
+            done.append(p)
+        except OSError as e:
+            error = error or e
+    if not done and error:
+        raise error
     k = known()
     k["tags"] = (add + [t for t in k["tags"] if t not in add])[:200]
     if project:
         k["projects"] = ([project] + [x for x in k["projects"] if x != project])[:200]
     # For the gallery. A file moved by another program is found again when it gets its next tag.
-    mine = [p for p in paths if os.path.isfile(p) and labels(p)]
-    k["files"] = (mine + [p for p in k["files"] if p not in paths and os.path.isfile(p)])[:5000]
+    mine = [p for p in done if kind_of(p) in GROUPS and os.path.isfile(p) and labels(p)]
+    was = set(done)
+    k["files"] = (mine + [p for p in k["files"] if p not in was and os.path.isfile(p)])[:20000]
     keep_known(k)
-    return {"ok": True}
+    return {"ok": True, "count": len(done), "failed": len(every) - len(done)}
 
 
 def follow(old, new):
@@ -312,7 +331,7 @@ def many(op, a):
         if op == "details":
             return details(a["paths"])
         if op == "label":
-            return label(a["paths"], a["add"], a["remove"], a["project"])
+            return label(a["paths"], a["add"], a["remove"], a["project"], a.get("deep", False))
         if op == "known":
             return known()
         # trash, copy, move: one after the other; the first problem is reported

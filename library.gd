@@ -603,6 +603,8 @@ func call_files(args: Array, op: String, focus: String) -> void:
 		var t: String = {trash = "ごみ箱に入れました", rename = "名前を変えました", mkdir = "フォルダーを作りました", copy = "コピーしました", move = "移動しました", zip = "ZIPにまとめました", convert = "変換しました", label = "タグを保存しました"}[op]
 		if int(d.get("count", 1)) > 1:
 			t = "%d個を%s" % [d.count, t.trim_prefix("名前を").trim_prefix("ZIPに")] if op != "rename" else "%d個の名前を変えました" % d.count
+			if op == "label":
+				t = "%d個のタグを保存しました" % d.count
 		if int(d.get("failed", 0)) > 0:
 			t += "（%d個はできませんでした）" % d.failed
 		m.toast(t)
