@@ -5,7 +5,7 @@ const HALO_PULL := 22.0     # how eagerly the frame follows the selection
 const BALL := 15.0          # radius of the frame as a ball in flight
 const BALL_PULL := 21.0
 const ROLL_SHRINK := 0.03   # seconds to become a ball, in the step by step style
-const ROLL_TIME := 0.12     # seconds to cross over
+const ROLL_TIME := 0.06     # seconds to cross over
 const FRAMES := [["steps", "その場で縮んで、転がって、弾ける"], ["ball", "縮みながら飛んで、弾ける"], ["slide", "枠のまま滑る"]]
 const FLY := 0.32            # seconds a tile takes to become an app, and back
 const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
@@ -85,6 +85,8 @@ var pending := {}
 var quiet := true
 var pad_side := ""          # "<" or ">": the hand that should feel the current move
 var idle_n := 0
+var wheel_part := 0.0        # part of a wheel notch not used yet
+var wheeled := -1000         # when the wheel last turned on the home page
 var halo_last := {}         # where the selection frame was last seen (item.gd)
 var by_pointer := false      # the focus is moving because the mouse passed over something
 var row_blur: ColorRect      # covers the tiles while they scroll
@@ -320,10 +322,24 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		hint_at(e.position).call()
 	elif e is InputEventMouseButton and e.pressed and page == "home" and not overlay:
-		if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and last_tile:
-			var i := tiles.find(last_tile) + (1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1)
-			tiles[clampi(i, 0, tiles.size() - 1)].grab_focus()
+		if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT] and last_tile:
+			wheel_tiles((1.0 if e.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT] else -1.0) * (e.factor if e.factor > 0 else 1.0))
 			get_viewport().set_input_as_handled()
+	elif e is InputEventPanGesture and page == "home" and not overlay and last_tile:
+		wheel_tiles(e.delta.x if absf(e.delta.x) > absf(e.delta.y) else e.delta.y)
+		get_viewport().set_input_as_handled()
+
+func wheel_tiles(by: float) -> void:
+	# One notch is one tile; touchpads and sticks send small parts that add up.
+	if signf(by) != signf(wheel_part) or Time.get_ticks_msec() - wheeled > 400:
+		wheel_part = 0.0
+	wheel_part += by
+	wheeled = Time.get_ticks_msec()
+	var n := int(wheel_part)
+	if n == 0:
+		return
+	wheel_part -= n
+	tiles[clampi(tiles.find(last_tile) + n, 0, tiles.size() - 1)].grab_focus()
 
 func share() -> void:
 	if lib.has(page) and (not overlay or overlay.name == "Viewer"):
@@ -485,6 +501,7 @@ func go(p: String) -> void:
 	if stage_tween:
 		stage_tween.kill()
 	page = p
+	cmd("where:" + p)
 	for k in pages:
 		pages[k].visible = k == p
 	top.queue_redraw()
@@ -1394,6 +1411,9 @@ func on_shell(e: Dictionary) -> void:
 		"cursor":
 			cursor_on = e.on
 			hints.queue_redraw()
+			top.queue_redraw()
+			if page == "stage":
+				fill_dock()
 		"tasks":
 			# Select: the open apps; pressed again, back to where it was pressed.
 			var here: Array = windows.map(func(w): return w.id)
@@ -1887,7 +1907,7 @@ func fill_dock() -> void:
 		else: cmd("home"))
 	x += 190
 	var two := not split.is_empty()
-	var right := size.x - (792 if two else 666)
+	var right := size.x - (792 if two else 666) - (78 if cursor_on else 0)
 	var order := windows
 	if two:
 		# The pair comes first, left app on the left.
@@ -1923,6 +1943,9 @@ func fill_dock() -> void:
 		add.call(size.x - 646, "2つ並べる", "split", 210.0, func(): cmd("split"))
 		add.call(size.x - 426, "", "max", 68.0, func(): cmd("max"))
 		add.call(size.x - 352, "", "close", 68.0, func(): cmd("close:" + stage_id))
+	if cursor_on:
+		var c: Item = add.call(size.x - (866 if two else 740), "", "gamepad", 68.0, func(): cmd("cursor"))
+		c.lit = true
 	add.call(size.x - 200, "", "tray", 68.0, func(): cmd("tray"))
 	add.call(size.x - 274, "", "mute" if stat.get("muted", false) else "sound", 68.0, func(): cmd("quick"))
 	dock.queue_redraw()
@@ -2249,6 +2272,10 @@ func draw_top() -> void:
 	x -= 54
 	top.draw_texture_rect(Icons.tex("tray"), Rect2(x, 66, 38, 38), false, col.text)
 	tray_hit = Rect2(x - 14, 50, 58, 70)
+	if cursor_on:
+		x -= 72
+		top.draw_circle(Vector2(x + 19, 85), 30, col.accent, true, -1, true)
+		top.draw_texture_rect(Icons.tex("gamepad"), Rect2(x, 66, 38, 38), false, Color.WHITE)
 
 func draw_hints() -> void:
 	var y := size.y - 74

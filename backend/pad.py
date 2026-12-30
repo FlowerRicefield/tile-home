@@ -197,6 +197,7 @@ class Pads(threading.Thread):
         self.on = on              # called with "tasks", "quick", "cursor:1", "cursor:0"
         self.game = False         # a game is in front: leave its buttons alone
         self.cursor = False
+        self.tiles = False        # the home page is showing: the right stick steps through tiles
         self.tabs = None          # keys for the tab view while a browser is in front
         self.pulled = {}          # triggers held down: when, or 0 once the pointer moved
         self.swap = False
@@ -384,8 +385,12 @@ class Pads(threading.Thread):
             self.used = time.monotonic()
             if (x or y) and LT in self.pulled:
                 self.pulled[LT] = 0.0
+            speed = 2600
+            if self.tiles:                 # slower, and only the way the stick is mostly pushed
+                speed *= .3
+                sx, sy = (sx, 0) if abs(sx) > abs(sy) else (0, sy)
             k = 1700 * dt * (1 - .7 * d.trigger(LT))
-            for i, v in enumerate((x * k, y * k, sx * 2600 * dt, -sy * 2600 * dt)):
+            for i, v in enumerate((x * k, y * k, sx * speed * dt, -sy * speed * dt)):
                 self.rest[i] += v
             step = [int(v) for v in self.rest]
             self.rest = [v - s for v, s in zip(self.rest, step)]

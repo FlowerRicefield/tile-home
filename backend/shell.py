@@ -53,6 +53,7 @@ class Shell(dbus.service.Object):
         self.away = False         # the plain KDE desktop is showing
         self.front = None
         self.osk = False
+        self.page = "home"
         self.keys_on = None
         self.line = {"on": False, "rects": []}
 
@@ -80,6 +81,13 @@ class Shell(dbus.service.Object):
             return
         if cmd.startswith("super:"):
             super_key(cmd[6:] == "1")
+            return
+        if cmd.startswith("where:"):
+            self.page = cmd[6:]
+            self.at_tiles()
+            return
+        if cmd == "cursor":
+            pads.set_cursor(not pads.cursor)
             return
         if cmd == "shot":
             threading.Thread(target=screenshot, daemon=True).start()
@@ -169,7 +177,11 @@ class Shell(dbus.service.Object):
                     idle(self.app_keys)
             threading.Thread(target=work, daemon=True).start()
 
+    def at_tiles(self):
+        pads.tiles = self.page == "home" and self.front is None and not self.away
+
     def app_keys(self):
+        self.at_tiles()
         on = not pads.game and not self.away
         if on != self.keys_on:
             self.keys_on = on
@@ -360,7 +372,16 @@ def screenshot():
         subprocess.run(["spectacle", "-b", "-n", "-f", "-o", path], capture_output=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    idle(lambda: shell.show(t="shot", ok=os.path.exists(path), dark=dark()))
+    ok, copied = os.path.exists(path), False
+    if ok:
+        try:
+            p = subprocess.Popen(["/usr/bin/python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clip.py"), path],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+            copied = p.stdout.readline().strip() == b"ready"
+            threading.Thread(target=p.wait, daemon=True).start()
+        except OSError:
+            pass
+    idle(lambda: shell.show(t="shot", ok=ok, copied=copied, dark=dark()))
 
 
 def pad_event(what):

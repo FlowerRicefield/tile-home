@@ -50,7 +50,7 @@ Item {
         } else if (e.t === "shot") {
             pillIcon = e.ok ? "camera" : "info";
             pillValue = -1;
-            pillText = e.ok ? "スクリーンショットを保存しました" : "スクリーンショットを撮れませんでした";
+            pillText = e.ok ? (e.copied ? "スクリーンショットを保存して、コピーしました" : "スクリーンショットを保存しました") : "スクリーンショットを撮れませんでした";
             pillKeys = [];
             pill(2200);
         } else if (e.t === "note") {

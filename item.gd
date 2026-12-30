@@ -22,6 +22,7 @@ var value: Variant = ""
 var selected := false
 var danger := false
 var running := false
+var lit := false               # dock: something is switched on
 var badge := 0
 var hover := false
 var on_press := false        # act on press; used where focus jumps back to an app
@@ -37,6 +38,7 @@ var halo_from := Vector4.ZERO  # where this slide began
 var halo_grown := 1.0          # 0: a small ball in flight, 1: the full frame, a bit more while it pops
 var halo_push := 0.0           # how fast that changes
 var halo_big := Vector3.ZERO   # half size and radius it grows to
+var halo_pop := false          # chosen with the mouse
 var halo_still := false        # appears in place instead of sliding in
 var thumb: Texture2D
 var dragging := false
@@ -253,6 +255,12 @@ func show_halo(still: bool) -> void:
 		halo_grown = minf(last.grown, 1.0)
 		halo_big = last.big
 	halo_from = halo_at
+	halo_pop = main.by_pointer and not halo_still
+	if halo_pop:
+		# The mouse is faster than any flight: the frame just pops open where it points.
+		halo_grown = 0.9
+		halo_push = 0.0
+		pop_at(halo_goal(), halo_shape()[1] + 11)
 	draw_halo(halo_at, halo_r)
 
 func move_halo(dt: float) -> void:
@@ -269,7 +277,12 @@ func move_halo(dt: float) -> void:
 		dt = clampf(dt, 0.0001, 0.034)
 		var was := halo_at
 		var was_r := halo_r
-		if main.cfg.frame == "ball":
+		if halo_pop:
+			pop_halo(dt)
+			pop_at(goal, rad)
+			was = halo_at
+			was_r = halo_r
+		elif main.cfg.frame == "ball":
 			fly_ball(goal, rad, dt)
 		elif main.cfg.frame == "steps":
 			roll_ball(goal, rad, dt)
@@ -319,12 +332,19 @@ func roll_ball(goal: Vector4, rad: float, dt: float) -> void:
 	elif left.length() > 1.0:
 		halo_big = Vector3(goal.z, goal.w, rad)     # unseen as a ball, so it can change here
 		var way := Vector2(goal.x - halo_from.x, goal.y - halo_from.y).length()
-		left = left.move_toward(Vector2.ZERO, maxf(way / main.ROLL_TIME, 1500.0) * dt)
+		left = left.move_toward(Vector2.ZERO, maxf(way / main.ROLL_TIME, 3000.0) * dt)
 	else:
 		left = Vector2.ZERO
 		halo_big = halo_big.lerp(Vector3(goal.z, goal.w, rad), 1.0 - exp(-30.0 * dt))
 		pop_halo(dt)
 	place_ball(Vector2(goal.x, goal.y) - left)
+
+func pop_at(goal: Vector4, rad: float) -> void:
+	# At 0.9 the frame hugs the item, at 1 it has its place; it overshoots a little in between.
+	var off := (halo_grown - 1.0) * 110.0
+	halo_big = Vector3(goal.z, goal.w, rad)
+	halo_at = Vector4(goal.x, goal.y, goal.z + off, goal.w + off)
+	halo_r = rad + off
 
 func pop_halo(dt: float) -> void:
 	# A spring that overshoots once. Small steps keep it the same at any frame rate.
@@ -444,17 +464,19 @@ func _draw() -> void:
 				box(tag, C.bg, 32)
 				text(BOLD, sub, tag, 26, C.text, HORIZONTAL_ALIGNMENT_CENTER)
 		"dock":
-			if selected or running:
+			if lit:
+				box(full, C.accent, 18)
+			elif selected or running:
 				box(full, C.card, 18)
 			if selected:
 				box(Rect2(size.x / 2 - 22, size.y - 5, 44, 5), C.accent, 2.5)
-			elif hover and not running:
+			elif hover and not running and not lit:
 				box(full, C.line, 18)
 			var ir := Rect2(12, 10, 44, 44)
 			if tex:
 				fit(tex, ir)
 			elif icon != "":
-				fit(Icons.tex(icon), ir.grow(-3), C.text)
+				fit(Icons.tex(icon), ir.grow(-3), Color.WHITE if lit else C.text)
 			else:
 				box(ir, C.line, 10)
 				text(BOLD, sub.left(1), ir, 24, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
