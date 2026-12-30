@@ -14,7 +14,7 @@ const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネッ�
 const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
 const KEYS := [["Super", "ホーム（もう一度ですべてのアプリ）"], ["Super + Tab", "開いているアプリ"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
-	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
+	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + V", "クリップボード（選ぶとその場に貼り付け）"], ["Alt + 1〜3", "入力中に出た候補を貼り付け"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
 	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
 	["Alt + W", "ホームに戻る"], ["Alt + Q", "使っているアプリを終了"], ["Alt + Tab", "アプリの切り替え（そのままQで終了）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
 const TILE := 360.0
@@ -157,7 +157,7 @@ func _ready() -> void:
 		add_child(c)
 	top.draw.connect(draw_top)
 	hints.draw.connect(draw_hints)
-	for p in ["home", "apps", "tasks", "settings", "files", "photos", "stage"]:
+	for p in ["home", "apps", "tasks", "settings", "files", "photos", "clips", "stage"]:
 		var c := Control.new()
 		c.set_anchors_preset(PRESET_FULL_RECT)
 		c.mouse_filter = MOUSE_FILTER_IGNORE
@@ -179,6 +179,8 @@ func _ready() -> void:
 		for k in ["files", "photos"]:
 			lib[k] = Library.new(self, k == "photos", pages[k])
 			add_child(lib[k])
+		lib.clips = Clips.new(self, pages.clips)
+		add_child(lib.clips)
 		build_stage()
 		start_shell()
 		build_settings()
@@ -306,7 +308,7 @@ func _input(e: InputEvent) -> void:
 			JOY_BUTTON_RIGHT_STICK: share()
 			JOY_BUTTON_LEFT_SHOULDER: switch_tab(-1)
 			JOY_BUTTON_RIGHT_SHOULDER: switch_tab(1)
-	elif e is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit:
+	elif e is InputEventKey and get_viewport().gui_get_focus_owner() and (get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit):
 		# Typing a name: only Esc is ours (unless the input method is using it).
 		if e.pressed and e.keycode == KEY_ESCAPE:
 			back()
@@ -361,6 +363,8 @@ func sort_files() -> void:
 		lib.files.toggle_order()
 	elif page == "photos" and not overlay:
 		lib.photos.ask_filter()
+	elif page == "clips" and not overlay:
+		lib.clips.search()
 
 func hint_at(p: Vector2) -> Callable:
 	if top.visible and quick_hit.has_point(p):
@@ -452,8 +456,8 @@ func options() -> void:
 	var f := get_viewport().gui_get_focus_owner()
 	if f is Item and (not overlay or overlay.name == "Viewer"):
 		f.options.emit()
-	elif not overlay and page == "files":
-		lib.files.page_menu()
+	elif not overlay and page in ["files", "clips"]:
+		lib[page].page_menu()
 
 func on_focus(it: Item) -> void:
 	if not quiet:
@@ -513,6 +517,8 @@ func go(p: String) -> void:
 		close_overlay()
 	if stage_tween:
 		stage_tween.kill()
+	if page == "clips" and p != "clips":
+		lib.clips.back_to = ""
 	page = p
 	cmd("where:" + p)
 	for k in pages:
@@ -574,7 +580,7 @@ func build_home() -> void:
 	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
 	more.pressed.connect(go.bind("apps"))
 	add_tile(more)
-	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", web], ["ファイル", "files", go.bind("files")], ["ギャラリー", "photo", go.bind("photos")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
+	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", web], ["ファイル", "files", go.bind("files")], ["ギャラリー", "photo", go.bind("photos")], ["クリップボード", "clip", go.bind("clips")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
 		var i := Item.new(self, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])
@@ -1487,8 +1493,14 @@ func on_shell(e: Dictionary) -> void:
 				task_focus = ""
 		"page":
 			if page == e.page and active:
-				go("home")
+				if page == "clips" and lib.clips.back_to != "":
+					lib.clips.set_words("")
+					back()
+				else:
+					go("home")
 			else:
+				if e.page == "clips" and lib.has("clips"):
+					lib.clips.back_to = stage_id if page == "stage" else ""
 				if page == "stage":
 					leave_stage(false)
 				go(e.page)
@@ -2355,13 +2367,15 @@ func draw_hints() -> void:
 		h.append(["L3", "カーソル", func(): pass])
 	if pad and page in ["home", "tasks"]:
 		h.append(["SELECT", "開いているアプリ" if page == "home" else "もとの画面", func(): cmd("tasks")])
-	if lib.has(page):
+	if page == "clips" and lib.clips.back_to != "":
+		h[0][1] = "貼り付け"
+	elif lib.has(page) and page != "clips":
 		h.append(["R3" if pad else "R", "共有", share])
 		if lib[page].marks.size():
 			h[1][1] = "選択をやめる"
 	if page == "files":
 		h.append(["Y" if pad else "S", "名前順にする" if lib.files.newest else "新しい順にする", sort_files])
-	if page == "photos":
+	if page in ["photos", "clips"]:
 		h.append(["Y" if pad else "S", "さがす", sort_files])
 	if page in ["apps", "tasks"] or lib.has(page):
 		h.append(["LR" if pad else "Q / E", "種類を切りかえ", switch_tab.bind(1)])

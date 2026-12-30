@@ -307,6 +307,19 @@ class Pads(threading.Thread):
         cls = cls.lower()
         self.tabs = next((k for n, k in TABS.items() if n in cls), None)
 
+    def ready_keys(self):
+        """The virtual keyboard has to exist a moment before its first key. Never a real one in tests."""
+        if not self.mouse and not os.environ.get("TILE_HOME_FILES"):
+            try:
+                self.mouse = Mouse()
+            except OSError:
+                pass
+
+    def keys(self, code, ctrl, shift):
+        self.ready_keys()
+        if self.mouse:
+            self.mouse.tap(*[CTRL] * ctrl, *[SHIFT] * shift, code)
+
     def type(self, code, shift, ctrl):
         """A key of the on-screen keyboard."""
         if self.mouse and 0 < code < 112:

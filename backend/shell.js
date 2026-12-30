@@ -386,7 +386,7 @@ function hush(w) {
 }
 
 function front(w) {
-    if (w && w.normalWindow) emit({ev: "front", cls: String(w.desktopFileName || w.resourceClass), full: w.fullScreen});
+    if (w && w.normalWindow) emit({ev: "front", id: id(w), cls: String(w.desktopFileName || w.resourceClass), full: w.fullScreen});
 }
 
 function added(w) {

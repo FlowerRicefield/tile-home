@@ -10,7 +10,7 @@ SAVED = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/
 LEFT, UP, RIGHT, DOWN = 0x01000012, 0x01000013, 0x01000014, 0x01000015
 # action name in super.js: key
 OURS = {"TileHomeSuper": KEY_META, "TileHomeTasks": META | 0x01000001, "TileHomeClose": META | ord("Q"), "TileHomeFiles": META | ord("E"),
-        "TileHomePhotos": META | ord("P"), "TileHomeApps": META | ord("A"), "TileHomeSettings": META | ord("I"),
+        "TileHomePhotos": META | ord("P"), "TileHomeApps": META | ord("A"), "TileHomeClips": META | ord("V"), "TileHomeSettings": META | ord("I"),
         "TileHomePair": META | ord("W"), "TileHomeLeft": META | LEFT, "TileHomeRight": META | RIGHT,
         "TileHomeTray": META | ord("T"), "TileHomeNarrow": META | SHIFT | LEFT, "TileHomeWide": META | SHIFT | RIGHT,
         "TileHomeMax": META | UP, "TileHomeDown": META | DOWN,

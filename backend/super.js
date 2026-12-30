@@ -8,6 +8,7 @@ add("Tasks", "開いているアプリ", "tasks");
 add("Close", "アプリを閉じる", "closecur");
 add("Files", "ファイル", "page:files");
 add("Photos", "ギャラリー", "page:photos");
+add("Clips", "クリップボード", "page:clips");
 add("Apps", "すべてのアプリ", "page:apps");
 add("Settings", "設定", "page:settings");
 add("Pair", "2つ並べる / やめる", "pair");

@@ -529,7 +529,9 @@ func _draw() -> void:
 			box(full, C.card, 24)
 			var area := Rect2(0, 0, size.x, size.y - (0 if title == "" else 60))
 			if not thumb:
-				if tex:
+				if data.get("what", "") in ["text", "other"]:
+					draw_multiline_string(REG, Vector2(22, 44), data.text if data.what == "text" else "このアプリだけで使えるデータ", HORIZONTAL_ALIGNMENT_LEFT, size.x - 44, 22, 5, C.text)
+				elif tex:
 					fit(tex, Rect2(area.get_center() - Vector2(60, 56), Vector2(120, 120)))
 				else:
 					fit(Icons.tex("photo"), Rect2(area.get_center() - Vector2(32, 32), Vector2(64, 64)), C.line)

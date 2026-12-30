@@ -293,3 +293,51 @@ static func details(m, list: Array, d: Dictionary) -> void:
 		p.add_child(words(m, rows[i][1], Rect2(330, 112 + i * 62, 570, 56), 26, true))
 	m.quiet = true
 	button(m, p, Rect2(180, h - 116, 600, 84), "閉じる", func(): m.close_overlay()).grab_focus()
+
+# --- a template for the clipboard
+
+static func template(m, e: Dictionary, text: String, done: Callable) -> void:
+	var words_too: bool = e.is_empty() or e.what == "text"
+	var h := 860.0 if words_too else 480.0
+	var p := panel(m, "テンプレート", Vector2(1160, h))
+	p.add_child(words(m, "名前", Rect2(60, 104, 500, 34), 22))
+	var title := field(m, p, Rect2(60, 142, 510, 76), e.get("title", ""), "例: いつもの挨拶")
+	p.add_child(words(m, "よみ（入力中にこの文字で見つかります）", Rect2(590, 104, 510, 34), 22))
+	var reading := field(m, p, Rect2(590, 142, 510, 76), e.get("reading", ""), "例: あいさつ")
+	var body := TextEdit.new()
+	if words_too:
+		p.add_child(words(m, "貼り付ける文章", Rect2(60, 236, 500, 34), 22))
+		body.text = text
+		body.position = Vector2(60, 274)
+		body.size = Vector2(1040, 440)
+		body.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+		body.add_theme_font_override("font", Item.REG)
+		body.add_theme_font_size_override("font_size", 26)
+		body.add_theme_color_override("font_color", m.col.text)
+		body.add_theme_color_override("caret_color", m.col.accent)
+		for on in [false, true]:
+			var s := StyleBoxFlat.new()
+			s.bg_color = m.col.card
+			s.border_color = m.col.accent if on else m.col.line
+			s.set_border_width_all(4)
+			s.set_corner_radius_all(18)
+			s.set_content_margin_all(20)
+			s.draw_center = not on
+			body.add_theme_stylebox_override("focus" if on else "normal", s)
+		p.add_child(body)
+	else:
+		body.free()
+	var ok := func():
+		var a := {title = title.text.strip_edges(), reading = reading.text.strip_edges(), text = body.text if words_too else ""}
+		if words_too and a.text.strip_edges() == "":
+			m.toast("貼り付ける文章を入れてください")
+			return
+		if a.title == "":
+			a.title = a.text.strip_edges().get_slice("\n", 0).left(30) if words_too else e.name
+		m.close_overlay()
+		done.call(a)
+	title.text_submitted.connect(func(_t): reading.grab_focus())
+	reading.text_submitted.connect(func(_t): body.grab_focus() if words_too else ok.call())
+	button(m, p, Rect2(60, h - 116, 500, 84), "やめる", func(): m.close_overlay())
+	button(m, p, Rect2(600, h - 116, 500, 84), "保存する", ok)
+	title.grab_focus()

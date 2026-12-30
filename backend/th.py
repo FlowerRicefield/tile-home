@@ -843,6 +843,9 @@ def main():
         out(files.operate(*a[1:]))
     elif c == "files":        # several at once: files OP JSON
         out(files.many(a[1], json.loads(a[2])))
+    elif c == "clips":
+        import clips
+        out(clips.command(a[1], json.loads(a[2]) if len(a) > 2 else {}))
     elif c == "open-file":
         spawn(["xdg-open", a[1]])
         out({"app": files.default_app(a[1])})

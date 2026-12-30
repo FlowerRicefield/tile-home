@@ -8,6 +8,7 @@ import faulthandler
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -71,6 +72,7 @@ class Shell(dbus.service.Object):
         self.showing = None
         self.away = False         # the plain KDE desktop is showing
         self.front = None
+        self.front_id = ""
         self.osk = False
         self.page = "home"
         self.keys_on = None
@@ -106,7 +108,12 @@ class Shell(dbus.service.Object):
             return
         if cmd.startswith("where:"):
             self.page = cmd[6:]
+            if self.page == "clips":
+                pads.ready_keys()
             self.at_tiles()
+            return
+        if cmd.startswith("paste:"):
+            self.paste(cmd[6:])
             return
         if cmd == "cursor":
             pads.set_cursor(not pads.cursor)
@@ -186,6 +193,7 @@ class Shell(dbus.service.Object):
             self.app_keys()
         elif e["ev"] in ("stage", "front"):
             self.front = now = (e["cls"], e["full"])
+            self.front_id = e.get("id", "")
             pads.front(e["cls"])
             if e["cls"].startswith("steam_app_"):
                 pads.game = True
@@ -198,6 +206,18 @@ class Shell(dbus.service.Object):
                     pads.game = game
                     idle(self.app_keys)
             threading.Thread(target=work, daemon=True).start()
+
+    def paste(self, wid, tries=30):
+        """Ctrl+V in that window, once it is in front again."""
+        def go(_):
+            if self.front is None or self.front_id != wid:
+                if tries:
+                    self.paste(wid, tries - 1)
+            else:
+                term = re.search(r"konsole|terminal|kitty|alacritty|foot|wezterm|ghostty|ptyxis|xterm", self.front[0], re.I)
+                after(250, lambda _: pads.keys(47, True, bool(term)) or 0)
+            return 0
+        after(60, go)
 
     def at_tiles(self):
         pads.tiles = self.page == "home" and self.front is None and not self.away
@@ -517,7 +537,25 @@ def after(ms, fn):
     glib.g_timeout_add(ms, f, None)
 
 
+clip_keeper = None
+
+
+def keep_clips():
+    """The clipboard history runs on its own, so that nothing here can take the clipboard down."""
+    global clip_keeper
+    while True:
+        try:
+            clip_keeper = subprocess.Popen(["/usr/bin/python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clips.py"), "daemon"],
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            clip_keeper.wait()
+        except OSError:
+            pass
+        time.sleep(3)
+
+
 def finish():
+    if clip_keeper:
+        clip_keeper.terminate()
     ring.use(False)
     if super_on:
         super_key(False)
@@ -599,4 +637,5 @@ shell.app_keys()
 # Plasma registers its shortcuts whenever it starts, which at login may be after us.
 bus.watch_name_owner("org.kde.plasmashell", lambda o: o and after(6000, lambda _: super_take(1) or 0))
 threading.Thread(target=read_stdin, daemon=True).start()
+threading.Thread(target=keep_clips, daemon=True).start()
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))
