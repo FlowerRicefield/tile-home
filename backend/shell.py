@@ -78,7 +78,10 @@ class Shell(dbus.service.Object):
 
     def push(self, cmd):
         if cmd == "guide":
-            cmd = "home" if self.front or self.away else "page:home"
+            if self.front is None and not self.away:
+                say('{"ev":"again"}')
+                return
+            cmd = "home"
         if cmd in ("quick", "tray"):
             panel_toggle("TileHomeQuick" if cmd == "quick" else "TileHomeTray")
             return

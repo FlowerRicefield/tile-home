@@ -13,7 +13,7 @@ const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4
 const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
 const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
-const KEYS := [["Super", "ホーム（もう一度で開いているアプリ）"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
+const KEYS := [["Super", "ホーム（もう一度ですべてのアプリ）"], ["Super + Tab", "開いているアプリ"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
 	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
 	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
 	["Alt + W", "ホームに戻る"], ["Alt + Q", "使っているアプリを終了"], ["Alt + Tab", "アプリの切り替え（そのままQで終了）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
@@ -289,7 +289,7 @@ func _input(e: InputEvent) -> void:
 			return
 		if e.pressed and e.button_index == JOY_BUTTON_GUIDE:
 			if active:
-				go("home")
+				home_key()
 			else:
 				api(["raise"])
 			return
@@ -1503,14 +1503,21 @@ func on_shell(e: Dictionary) -> void:
 			if page == "stage":
 				leave_stage(e.get("closed", false))
 		"again":
-			if page == "stage":
-				leave_stage(false)
-			else:
-				go("home" if page == "tasks" else "tasks")
+			home_key()
 		"list":
 			refresh_windows()
 		"desktop":
 			go("home")
+
+func home_key() -> void:
+	# Super, or the home button of a pad, while Tile Home is in front: home, and from there all apps.
+	if page == "stage":
+		leave_stage(false)
+	elif overlay and page == "home":
+		back()
+	else:
+		sound("ok")
+		go("apps" if page == "home" else "home")
 
 func stage_rect() -> Rect2:
 	return Rect2(GAP, GAP, size.x - 2 * GAP, size.y - GAP - BAR)

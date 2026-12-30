@@ -3,10 +3,11 @@ function add(name, text, command) {
     registerShortcut("TileHome" + name, "Tile Home: " + text, "", () =>
         callDBus("org.tilehome.Shell", "/Shell", "org.tilehome.Shell", "Send", command));
 }
-add("Super", "ホーム / 開いているアプリ", "toggle");
+add("Super", "ホーム / すべてのアプリ", "toggle");
+add("Tasks", "開いているアプリ", "tasks");
 add("Close", "アプリを閉じる", "closecur");
 add("Files", "ファイル", "page:files");
-add("Photos", "写真", "page:photos");
+add("Photos", "ギャラリー", "page:photos");
 add("Apps", "すべてのアプリ", "page:apps");
 add("Settings", "設定", "page:settings");
 add("Pair", "2つ並べる / やめる", "pair");

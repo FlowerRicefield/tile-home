@@ -64,7 +64,8 @@
 
 - 起動中だけKDEのSuper系ショートカットを外し、Tile Homeのものを割り当てる（`backend/supers.py`、動作は `backend/super.js`）。一覧は「設定 → キーボード」。
 - KDEの元の割り当ては `~/.config/tile-home/kde-shortcuts.json` に控え、終了時に戻す。強制終了で戻らなかったときは `/usr/bin/python3 ~/.local/share/tile-home/supers.py`。
-- 画面ロック、スクリーンショット、Super+Tab、ウィンドウの強制終了はKDEのまま。
+- 画面ロック、スクリーンショット、Alt+Tab、ウィンドウの強制終了はKDEのまま。
+- Super（パッドはホームボタン）: アプリからはホームへ、ホームではすべてのアプリへ、ほかのページからはホームへ（`home_key`）。`Super+Tab`: 開いているアプリ、もう一度でもとの画面。
 
 ## 縦スクロール
 
