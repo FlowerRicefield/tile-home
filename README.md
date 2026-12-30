@@ -116,7 +116,7 @@
 
 ## テスト
 
-`bash tests/sandbox.sh tests/files.sh`（ほかに `gallery.sh`、`names.sh`）が、仮のホームと仮の画面で本物の入力を送る。画像は最後に出るフォルダーに残る。裏側だけなら `python3 tests/files_backend.py`。
+`bash tests/sandbox.sh tests/files.sh`（ほかに `windows.sh`（ウィンドウまわりの通し）、`gallery.sh`、`names.sh`、`folder_tags.sh`、`clips.sh`）が、仮のホームと仮の画面で本物の入力を送る。画像は最後に出るフォルダーに残る。裏側だけなら `python3 tests/files_backend.py`。
 
 ## クリップボード
 

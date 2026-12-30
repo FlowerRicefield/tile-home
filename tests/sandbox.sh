@@ -10,9 +10,10 @@ if [ -z "$INNER" ]; then
 	cp -r effect $T/data/kwin/effects/tile_home_motion
 	INNER=$(realpath "$1") T=$T H=$H XDG_RUNTIME_DIR=$T/run XDG_DATA_HOME=$T/data XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache \
 	TILE_HOME_FILES=$H TILE_HOME_CACHE=$T/cache/tile-home TILE_HOME_PAD=$T/pad KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
+	QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES='kwin_scripting.debug=true;js.debug=true' \
 	timeout ${LIMIT:-150} dbus-run-session -- kwin_wayland --virtual --width 1920 --height 1080 --no-lockscreen \
 	--socket wayland-sandbox --exit-with-session "bash $R/tests/sandbox.sh" > $T/kwin.log 2>&1
-	cat $T/result; echo "logs: $T"; exit
+	cat $T/result; python3 tests/sweep.py $T; echo "logs: $T"; exit
 fi
 mkfifo $T/pad; exec 9<>$T/pad
 exec > $T/result 2>&1
@@ -23,5 +24,5 @@ type prepare >/dev/null 2>&1; [ -f "${INNER%.sh}.prepare.sh" ] && . "${INNER%.sh
 TILE_HOME_LOG=1 ${GODOT:-$HOME/.local/bin/godot} --path . --rendering-driver opengl3 > $T/app.log 2>&1 & G=$!
 sleep 9
 . $INNER
-kill $G; sleep 2
+kill $G 2>/dev/null; sleep 2
 grep -aE "SCRIPT ERROR|Parse Error|USER ERROR" -A3 $T/app.log | head -40
