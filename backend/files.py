@@ -19,13 +19,15 @@ ICONS = {
     "audio": ["audio-x-generic"], "pdf": ["application-pdf"], "text": ["text-x-generic", "text-plain"],
     "archive": ["application-zip", "package-x-generic"], "code": ["text-x-script", "text-x-generic"],
     "doc": ["x-office-document"], "sheet": ["x-office-spreadsheet"], "slides": ["x-office-presentation"],
+    "note": ["text-x-markdown", "text-markdown", "text-x-generic"], "model": ["application-x-blender", "package-x-generic"],
     "app": ["application-x-executable"], "other": ["unknown", "application-octet-stream", "text-x-generic"],
 }
 EXT = {
     "archive": "zip 7z rar tar gz xz zst bz2 iso", "pdf": "pdf",
     "code": "py js ts json gd sh c cpp h rs go html css qml yaml yml toml xml",
     "doc": "doc docx odt rtf", "sheet": "xls xlsx ods csv", "slides": "ppt pptx odp",
-    "app": "appimage exe desktop bin", "text": "txt md log ini conf cfg srt",
+    "app": "appimage exe desktop bin", "text": "txt log ini conf cfg srt", "note": "md markdown",
+    "model": "glb gltf fbx obj stl ply blend 3mf", "audio": "mp3 wav flac ogg opus m4a aac wma aiff mid",
 }
 KIND = {"." + e: k for k, v in EXT.items() for e in v.split()}
 
@@ -92,9 +94,9 @@ def known():
     try:
         with open(KNOWN) as f:
             d = json.load(f)
-        return {"tags": d["tags"], "projects": d["projects"]}
+        return {"tags": d["tags"], "projects": d["projects"], "files": d.get("files", [])}
     except (OSError, ValueError, KeyError):
-        return {"tags": [], "projects": []}
+        return {"tags": [], "projects": [], "files": []}
 
 
 def set_attr(path, name, value):
@@ -115,11 +117,27 @@ def label(paths, add, remove, project):
     k["tags"] = (add + [t for t in k["tags"] if t not in add])[:200]
     if project:
         k["projects"] = ([project] + [x for x in k["projects"] if x != project])[:200]
+    # For the gallery. A file moved by another program is found again when it gets its next tag.
+    mine = [p for p in paths if os.path.isfile(p) and labels(p)]
+    k["files"] = (mine + [p for p in k["files"] if p not in paths and os.path.isfile(p)])[:5000]
+    keep_known(k)
+    return {"ok": True}
+
+
+def follow(old, new):
+    """A tagged file (or a folder with some inside) has a new place."""
+    k = known()
+    files = [new + p[len(old):] if p == old or p.startswith(old + os.sep) else p for p in k["files"]]
+    if files != k["files"]:
+        k["files"] = files
+        keep_known(k)
+
+
+def keep_known(k):
     os.makedirs(os.path.dirname(KNOWN), exist_ok=True)
     with open(KNOWN + ".new", "w") as f:
         json.dump(k, f, ensure_ascii=False)
     os.replace(KNOWN + ".new", KNOWN)
-    return {"ok": True}
 
 
 def rename_many(pairs):
@@ -151,6 +169,8 @@ def rename_many(pairs):
         for p, tmp in done:
             os.rename(tmp, p)
         raise
+    for (p, _), n in zip(pairs, news):
+        follow(p, n)
     return {"ok": True, "path": news[0], "count": len(news)}
 
 
@@ -336,24 +356,40 @@ def listing(path):
     return {"path": path, "entries": res}
 
 
-def photos():
+GROUPS = {"image": "image", "video": "video", "audio": "audio", "model": "model",
+          "pdf": "paper", "note": "paper", "doc": "paper", "sheet": "paper", "slides": "paper"}
+
+
+def gallery():
+    """Everything with a face, from the usual folders, plus whatever was given a tag elsewhere."""
     res, seen = [], set()
-    for root in (user_dir("PICTURES", "画像"), user_dir("VIDEOS", "ビデオ")):
+
+    def add(p, album):
+        kind = kind_of(p)
+        real = os.path.realpath(p)
+        if kind not in GROUPS or real in seen:
+            return
+        try:
+            mt = int(os.stat(p).st_mtime)
+        except OSError:
+            return
+        seen.add(real)
+        res.append({"id": p, "name": os.path.basename(p), "kind": kind, "group": GROUPS[kind], "mtime": mt, "album": album, **labels(p)})
+
+    for name, root in (("画像", user_dir("PICTURES", "画像")), ("ビデオ", user_dir("VIDEOS", "ビデオ")), ("音楽", user_dir("MUSIC", "音楽")),
+                       ("ドキュメント", user_dir("DOCUMENTS", "ドキュメント")), ("ダウンロード", user_dir("DOWNLOAD", "ダウンロード")),
+                       ("デスクトップ", user_dir("DESKTOP", "デスクトップ"))):
+        if os.path.realpath(root) == os.path.realpath(HOME):      # an unset folder points at the home folder
+            continue
         for dp, dns, fns in os.walk(root):
-            dns[:] = [d for d in dns if not d.startswith(".")]
+            dns[:] = [d for d in dns if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
             rel = os.path.relpath(dp, root)
             for fn in fns:
-                kind = kind_of(fn)
-                p = os.path.join(dp, fn)
-                if fn.startswith(".") or kind not in ("image", "video") or p in seen:
-                    continue
-                seen.add(p)
-                try:
-                    mt = int(os.stat(p).st_mtime)
-                except OSError:
-                    continue
-                res.append({"id": p, "name": fn, "kind": kind, "mtime": mt,
-                            "album": "" if rel == "." else rel.split(os.sep)[0]})
+                if not fn.startswith("."):
+                    add(os.path.join(dp, fn), name if rel == "." else rel.split(os.sep)[0])
+    for p in known()["files"]:
+        if os.path.isfile(p):
+            add(p, os.path.basename(os.path.dirname(p)))
     res.sort(key=lambda x: -x["mtime"])
     return {"entries": res}
 
@@ -371,7 +407,22 @@ def scaled(path, w, h):
             return base + ext
     os.makedirs(THUMBS, exist_ok=True)
     tmp = f"{base}.{os.getpid()}"
-    if kind_of(path) == "image":
+    kind = kind_of(path)
+    if kind == "model" and not path.lower().endswith((".blend", ".3mf")):
+        import previews
+        return previews.model(path, base)        # drawn by Tile Home itself (model.gd)
+    if kind not in ("image", "video"):
+        try:
+            import previews
+            if previews.draw(kind, path, tmp, w, h):
+                os.replace(tmp, base + ".jpg")
+                return base + ".jpg"
+        except Exception:
+            pass
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return ""
+    if kind == "image":
         try:
             import gi
             gi.require_version("GdkPixbuf", "2.0")
@@ -439,6 +490,7 @@ def operate(op, *a):
             if os.path.lexists(dst):
                 return {"ok": False, "error": "同じ名前のものがあります"}
             os.rename(a[0], dst)
+            follow(a[0], dst)
             return {"ok": True, "path": dst}
         if op == "mkdir":
             if bad_name(a[1]):
@@ -456,6 +508,7 @@ def operate(op, *a):
             dst = free_name(folder, os.path.basename(src))
             if op == "move":
                 shutil.move(src, dst)
+                follow(src, dst)
             elif os.path.isdir(src) and not os.path.islink(src):
                 shutil.copytree(src, dst, symlinks=True)
             else:

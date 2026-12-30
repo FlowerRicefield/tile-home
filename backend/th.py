@@ -836,7 +836,7 @@ def main():
     elif c == "ls":
         out(files.listing(a[1]))
     elif c == "photos":
-        out(files.photos())
+        out(files.gallery())
     elif c == "scaled":
         out({"files": {p: files.scaled(p, int(a[1]), int(a[2])) for p in a[3:]}})
     elif c == "file":

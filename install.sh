@@ -10,7 +10,7 @@ G="${GODOT:-$HOME/.local/bin/godot}"
 test -s build/tile-home.pck
 install -m644 build/tile-home.pck "$D/tile-home.pck.new" && mv "$D/tile-home.pck.new" "$D/tile-home.pck"
 ln -sfn "$(readlink -f "$G")" "$D/tile-home.bin"
-install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/tray.py backend/tray.qml backend/files.py backend/pad.py backend/ring.py backend/clip.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
+install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/tray.py backend/tray.qml backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
 install -m755 bin/tile-home "$HOME/.local/bin/tile-home"
 cat > "$A/tile-home.desktop" <<EOF
 [Desktop Entry]

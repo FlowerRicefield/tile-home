@@ -202,6 +202,59 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 	tags.grab_focus()
 	tags.caret_column = tags.text.length()
 
+# --- finding things in the gallery
+
+static func filter(m, all: Array, want: Dictionary, done: Callable) -> void:
+	# The most used come first.
+	var rows := []
+	for k in [["project", "プロジェクト"], ["tag", "タグ"], ["album", "フォルダー"]]:
+		var n := {}
+		for e in all:
+			for v in (e.get("tags", []) if k[0] == "tag" else [e.get(k[0], "")]):
+				if v != "":
+					n[v] = n.get(v, 0) + 1
+		var names := n.keys()
+		names.sort_custom(func(a, b): return n[a] > n[b])
+		if names.size():
+			rows.append([k[0], k[1], names])
+	var h := 380.0 + rows.size() * 118
+	var p := panel(m, "さがす", Vector2(1160, h))
+	var now := want.duplicate()
+	var box := field(m, p, Rect2(60, 112, 1040, 76), want.get("text", ""), "名前、タグ、プロジェクトID、フォルダー")
+	var ok := func():
+		now.erase("text")
+		if box.text.strip_edges() != "":
+			now.text = box.text.strip_edges()
+		m.close_overlay()
+		done.call(now)
+	var y := 210.0
+	for r in rows:
+		p.add_child(words(m, r[1], Rect2(60, y, 600, 34), 22))
+		var x := 60.0
+		var chips := []
+		for v in r[2]:
+			var w := minf(Item.BOLD.get_string_size(v, 0, -1, 24).x + 48, 320)
+			if x + w > 1100:
+				break
+			var i := button(m, p, Rect2(x, y + 40, w, 56), v, func():
+				if now.get(r[0], "") == v: now.erase(r[0])
+				else: now[r[0]] = v
+				for c in chips:
+					c.selected = now.get(r[0], "") == c.title
+					c.queue_redraw(), "tab")
+			i.selected = now.get(r[0], "") == v
+			chips.append(i)
+			x += w + 10
+		y += 118
+	box.text_submitted.connect(func(_t): ok.call())
+	button(m, p, Rect2(60, h - 124, 500, 84), "すべて表示に戻す" if want.size() else "やめる", func():
+		m.close_overlay()
+		if want.size():
+			done.call({}))
+	button(m, p, Rect2(600, h - 124, 500, 84), "さがす", ok)
+	box.grab_focus()
+	box.caret_column = box.text.length()
+
 # --- properties
 
 static func bytes(n: float) -> String:

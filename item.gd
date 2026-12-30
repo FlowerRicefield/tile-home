@@ -71,19 +71,20 @@ func draw_over() -> void:
 		var c := Vector2(size.x - 32, 32)
 		over.draw_circle(c, 19, C.accent, true, -1, true)
 		over.draw_polyline(PackedVector2Array([c + Vector2(-8, 0), c + Vector2(-2, 7), c + Vector2(9, -7)]), Color.WHITE, 4, true)
-	# Project first, then tags, as far as they fit.
+	# Project first, then tags, as far as they fit. At the bottom of the picture: the top of a page is its title.
 	var x := 12.0
+	var y := size.y - (40.0 if title == "" else 94.0)
 	var list: Array = ([data.project] if data.has("project") else []) + data.get("tags", [])
 	for i in list.size():
 		var t := ellipsis(BOLD, str(list[i]), 130, 17)
 		var w := BOLD.get_string_size(t, 0, -1, 17).x + 20
-		if x + w > size.x - (60 if selected else 12):
+		if x + w > size.x - 12:
 			break
 		var s := StyleBoxFlat.new()
 		s.bg_color = C.accent if i == 0 and data.has("project") else Color(0.12, 0.12, 0.14, 0.86)
 		s.set_corner_radius_all(14)
-		over.draw_style_box(s, Rect2(x, 12, w, 28))
-		over.draw_string(BOLD, Vector2(x + 10, 32), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color.WHITE)
+		over.draw_style_box(s, Rect2(x, y, w, 28))
+		over.draw_string(BOLD, Vector2(x + 10, y + 20), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color.WHITE)
 		x += w + 6
 
 func _ready() -> void:
@@ -261,6 +262,7 @@ func halo_shape() -> Array:
 		"cell", "file": return [full, 24.0]
 		"button", "row": return [full, 20.0]
 		"cat": return [full.grow(-6), 14.0]
+		"tab": return [full.grow(-5), size.y / 2 - 5]
 		"nav": return [Rect2((size.x - 104) / 2, 0, 104, 104), 52.0]
 	return []
 
@@ -570,9 +572,9 @@ func _draw() -> void:
 			if selected:
 				box(full, C.accent, size.y / 2)
 			if icon != "":
-				box(full, C.card, size.y / 2)
-				fit(Icons.tex(icon), Rect2(24, size.y / 2 - 15, 30, 30), C.text)
-				text(BOLD, title, Rect2(62, 0, size.x - 70, size.y), 24, C.text)
+				box(full, C.accent if selected else C.card, size.y / 2)
+				fit(Icons.tex(icon), Rect2(24, size.y / 2 - 15, 30, 30), Color.WHITE if selected else C.text)
+				text(BOLD, title, Rect2(62, 0, size.x - 70, size.y), 24, Color.WHITE if selected else C.text)
 			else:
 				text(BOLD, title, full, 24, Color.WHITE if selected else C.sub, HORIZONTAL_ALIGNMENT_CENTER)
 		"button":

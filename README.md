@@ -96,3 +96,23 @@
 - Superキーとコントローラーは `shell.py` が受け持つ。落ちると `main.gd` の `shell_ended` が0.5秒後に起動し直す（1分に5回まで）。エラーは `~/.cache/tile-home/shell.log`。確認は `bash tests/recover.sh`。
 - 一時的なDBus接続は必ず `mainloop=dbus.mainloop.NULL_MAIN_LOOP` で作る。メインループにつないだまま閉じると、libdbus がプロセスごと終了させる（終了コード1）。
 - Tile Homeから開いたアプリは同じ systemd サービスに入る。`KillMode=process`（`install.sh` が設定）がないと、再起動で全部閉じる。
+
+## ファイルの選択・タグ・変換
+
+- 余白やファイルの上からドラッグで範囲選択（端で自動スクロール）、Ctrl / Shift+クリック、Ctrl+A。選択中は決定ボタンでも付け外しでき、Escでやめる。選んだものの上でメニューを開くと全部が対象になる。
+- `backend/files.py` の `many()` がまとめて処理する。名前の変更は全部成功か全部元どおり（入れかえも可）。変換とZIPは一時名で作り、終わってから正しい名前にする。上書きはしない。
+- タグは `user.xdg.tags`（Dolphinと共通）、プロジェクトIDは `user.tile-home.project`。どちらもファイルの拡張属性なので、名前の変更や移動では消えない。ZIPやスマホ送信、FATのUSBでは消える。使った名前の一覧とタグ付きファイルの場所は `~/.config/tile-home/labels.json`。
+- `OS.execute` は引数をエスケープせずシェルに渡す。必ず `api()` を通す（`tests/names.sh`）。
+
+## ギャラリー
+
+- 画像・ビデオ・音楽・ドキュメント・ダウンロード・デスクトップと、タグを付けたファイル（場所は問わない）が出る。テキストとZIPは出さない。
+- 表紙は `backend/previews.py`。3Dは `model.gd` が描く（glb / gltf / fbx は直接、obj / stl / ply は三角形にしてから。blend は中の小さい絵）。xls / doc / ppt の古い形式はアイコンだけ。
+
+## インターネット
+
+- 開いているブラウザがあれば新しいタブを足して前に出す。Zenは初期設定だと外からのリンクを小さい窓で開くので、`zen-space-routing.jsonlz4` の `defaultRouteExternal` を `most-recent-space` にした（Zenの設定「リンク」と同じもの。次の起動から効く）。
+
+## テスト
+
+`bash tests/sandbox.sh tests/files.sh`（ほかに `gallery.sh`、`names.sh`）が、仮のホームと仮の画面で本物の入力を送る。画像は最後に出るフォルダーに残る。裏側だけなら `python3 tests/files_backend.py`。

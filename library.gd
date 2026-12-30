@@ -1,5 +1,5 @@
 class_name Library extends Node
-# The files page and the photos page: tabs on top, big thumbnails below.
+# The files page and the gallery ("photos" inside): tabs on top, big thumbnails below.
 const CHUNK := 60
 
 var m                         # Main
@@ -15,7 +15,10 @@ var tab_items: Array[Item] = []
 var icons := {}
 var path := ""
 var entries := []             # everything on this page, in display order
-var all := []                 # photos of every album
+var all := []                 # everything the gallery knows
+var want := {}                # gallery: {text, project, tag, album}, only those that are set
+var finder: Item
+const PICTURED := ["image", "video", "pdf", "note", "doc", "sheet", "slides", "audio", "model"]
 var newest := false
 var clip := {}                # {op, paths, name} waiting to be pasted
 var marks := {}               # chosen entries: id -> true
@@ -46,6 +49,16 @@ func _init(main, is_photos: bool, page: Control) -> void:
 	var place := func(): send.position = Vector2(root.size.x - m.MARGIN - 150, 150)
 	root.resized.connect(place)
 	place.call()
+	if photos:
+		finder = Item.new(m, "tab", "さがす")
+		finder.icon = "find"
+		finder.focus_mode = Control.FOCUS_NONE
+		finder.size = Vector2(170, 56)
+		finder.pressed.connect(ask_filter)
+		root.add_child(finder)
+		var beside_it := func(): finder.position = Vector2(root.size.x - m.MARGIN - 332, 150)
+		root.resized.connect(beside_it)
+		beside_it.call()
 	scroll = m.make_scroll(root, m.MARGIN - 24, 222, m.MARGIN - 40, 78)
 	grid = GridContainer.new()
 	grid.columns = 5 if photos else 6
@@ -68,9 +81,13 @@ func enter() -> void:
 	if keep == "" and is_instance_valid(f) and f is Item:
 		keep = f.data.get("id", "")
 	if photos:
-		load_photos()
 		if m.lib.files.icons.is_empty():
-			m.api(["places"], func(d): if m.lib.files.icons.is_empty(): m.lib.files.icons = d.get("icons", {}))
+			m.api(["places"], func(d):
+				if m.lib.files.icons.is_empty():
+					m.lib.files.icons = d.get("icons", {})
+				load_photos())
+		else:
+			load_photos()
 	elif tabs.is_empty():
 		m.api(["places"], func(d):
 			icons = d.get("icons", {})
@@ -90,7 +107,7 @@ func set_tabs(list: Array) -> void:
 		t.focus_mode = Control.FOCUS_NONE
 		t.custom_minimum_size = Vector2(minf(320, Item.BOLD.get_string_size(tabs[i].name, 0, -1, 24).x + 56), 56)
 		width += t.custom_minimum_size.x + 8
-		if width > root.size.x - 2 * m.MARGIN - 170:
+		if width > root.size.x - 2 * m.MARGIN - (340 if photos else 170):
 			t.free()
 			tabs = tabs.slice(0, i)
 			break
@@ -147,17 +164,10 @@ func load_photos() -> void:
 		if n != ticket:
 			return
 		all = d.get("entries", [])
-		var count := {}
-		for e in all:
-			if e.album != "":
-				count[e.album] = count.get(e.album, 0) + 1
-		var names := count.keys()
-		names.sort_custom(func(a, b): return count[a] > count[b])
 		var t := [{name = "すべて", album = ""}]
-		if all.any(func(e): return e.kind == "video"):
-			t.append({name = "動画", album = "*"})
-		for x in names:
-			t.append({name = x, album = x})
+		for g in [["image", "写真"], ["video", "動画"], ["audio", "音楽"], ["model", "3D"], ["paper", "ドキュメント"]]:
+			if all.any(func(e): return e.group == g[0]):
+				t.append({name = g[1], album = g[0]})
 		var was: String = tabs[tab].album if tab < tabs.size() else ""
 		tab = 0
 		for i in t.size():
@@ -168,8 +178,31 @@ func load_photos() -> void:
 
 func show_album() -> void:
 	var a: String = tabs[tab].album if tab < tabs.size() else ""
-	entries = all.filter(func(e): return a == "" or e.album == a or (a == "*" and e.kind == "video"))
-	fill("写真はまだありません")
+	entries = all.filter(func(e): return (a == "" or e.group == a) and wanted(e))
+	fill("見つかりませんでした" if want.size() else "まだ何もありません")
+
+func wanted(e: Dictionary) -> bool:
+	if want.has("project") and e.get("project", "") != want.project:
+		return false
+	if want.has("tag") and not want.tag in e.get("tags", []):
+		return false
+	if want.has("album") and e.album != want.album:
+		return false
+	# Every word has to turn up somewhere: name, folder, project or a tag.
+	var hay := " ".join([e.name, e.album, e.get("project", "")] + e.get("tags", [])).to_lower()
+	for w in want.get("text", "").to_lower().replace("　", " ").split(" ", false):
+		if not w in hay:
+			return false
+	return true
+
+func ask_filter() -> void:
+	Forms.filter(m, all, want, func(w):
+		want = w
+		keep = ""
+		marks.clear()
+		finder.selected = want.size() > 0
+		finder.queue_redraw()
+		show_album())
 
 func fill(none: String) -> void:
 	if m.overlay:
@@ -210,7 +243,8 @@ func add_chunk() -> void:
 	var w := floorf((root.size.x - 2 * m.MARGIN - (grid.columns - 1) * 24) / grid.columns)
 	for i in range(from, mini(from + CHUNK, entries.size())):
 		var e: Dictionary = entries[i]
-		var it := Item.new(m, "file", "" if photos else e.name)
+		var bare: bool = photos and e.kind in ["image", "video"]
+		var it := Item.new(m, "file", "" if bare else e.name)
 		it.custom_minimum_size = Vector2(w, 220 if photos else 236)
 		it.data = e
 		it.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -218,10 +252,10 @@ func add_chunk() -> void:
 		it.options.connect(menu.bind(e))
 		it.selected = marks.has(e.id)
 		grid.add_child(it)
-		if e.kind in ["image", "video"]:
+		if e.kind in PICTURED:
 			m.want_thumb(it, e.id)
-		if not photos:
-			it.tex = m.load_tex(icons.get(e.kind, ""))
+		if not bare:
+			it.tex = m.load_tex(m.lib.files.icons.get(e.kind, ""))
 
 func focused(it: Item) -> void:
 	m.ensure(scroll, it)
@@ -258,6 +292,12 @@ func up() -> bool:
 		marks.clear()
 		show_marks()
 		return true
+	if photos and want.size():
+		want = {}
+		finder.selected = false
+		finder.queue_redraw()
+		show_album()
+		return true
 	if photos or tab >= tabs.size() or path == tabs[tab].path or path == "/" or path == "":
 		return false
 	keep = path
@@ -268,7 +308,11 @@ func title() -> String:
 	if marks.size():
 		return "%d個を選択中" % marks.size()
 	if photos:
-		return "写真"
+		var w := []
+		for k in ["project", "tag", "album", "text"]:
+			if want.has(k):
+				w.append(("#" if k == "tag" else "") + want[k])
+		return "  ›  ".join(["ギャラリー"] + w)
 	if tab < tabs.size() and path != tabs[tab].path:
 		return "ファイル  ›  " + "  ›  ".join(Array(path.trim_prefix(tabs[tab].path).trim_prefix("/").split("/")).slice(-2))
 	return "ファイル"

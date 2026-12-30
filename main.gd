@@ -14,7 +14,7 @@ const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネッ�
 const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
 const KEYS := [["Super", "ホーム（もう一度で開いているアプリ）"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
-	["Super + E", "ファイル"], ["Super + P", "写真"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
+	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
 	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
 	["Alt + W", "ホームに戻る"], ["Alt + Q", "使っているアプリを終了"], ["Alt + Tab", "アプリの切り替え（そのままQで終了）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
 const TILE := 360.0
@@ -110,6 +110,7 @@ var sandbox := ""
 var lib := {}                # page name -> Library
 var thumb_queue := []        # [item, path] waiting for a thumbnail
 var thumb_jobs := 0
+var model: Model              # draws the thumbnails of 3D files
 var came_from := ""          # page to return to when a file's app is closed
 var toast_box: Control
 var quick_hit := Rect2()
@@ -358,6 +359,8 @@ func share() -> void:
 func sort_files() -> void:
 	if page == "files" and not overlay:
 		lib.files.toggle_order()
+	elif page == "photos" and not overlay:
+		lib.photos.ask_filter()
 
 func hint_at(p: Vector2) -> Callable:
 	if top.visible and quick_hit.has_point(p):
@@ -571,7 +574,7 @@ func build_home() -> void:
 	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
 	more.pressed.connect(go.bind("apps"))
 	add_tile(more)
-	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", web], ["ファイル", "files", go.bind("files")], ["写真", "photo", go.bind("photos")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
+	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", web], ["ファイル", "files", go.bind("files")], ["ギャラリー", "photo", go.bind("photos")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
 		var i := Item.new(self, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])
@@ -2087,7 +2090,15 @@ func pump_thumbs() -> void:
 		api(["scaled", 480, 360] + batch.map(func(q): return q[1]), func(d):
 			thumb_jobs -= 1
 			for q in batch:
-				icon_queue.append([q[0], {thumb = d.get("files", {}).get(q[1], "")}]))
+				var pic: String = d.get("files", {}).get(q[1], "")
+				if pic.begins_with("3d:"):
+					if not model:
+						model = Model.new()
+						add_child(model)
+					var at := pic.find(".jpg:")
+					model.ask(pic.substr(at + 5), pic.substr(3, at + 1), func(done): icon_queue.append([q[0], {thumb = done}]))
+				else:
+					icon_queue.append([q[0], {thumb = pic}]))
 
 func load_pic(path: String) -> Texture2D:
 	# Not kept in tex_cache: there can be thousands.
@@ -2343,6 +2354,8 @@ func draw_hints() -> void:
 			h[1][1] = "選択をやめる"
 	if page == "files":
 		h.append(["Y" if pad else "S", "名前順にする" if lib.files.newest else "新しい順にする", sort_files])
+	if page == "photos":
+		h.append(["Y" if pad else "S", "さがす", sort_files])
 	if page in ["apps", "tasks"] or lib.has(page):
 		h.append(["LR" if pad else "Q / E", "種類を切りかえ", switch_tab.bind(1)])
 	var x := size.x - MARGIN
