@@ -1,0 +1,242 @@
+class_name Forms
+# The panels of the files page that need more than a list of buttons.
+
+static func panel(m, title: String, box: Vector2) -> Panel:
+	m.show_overlay("Dialog")
+	var p := Panel.new()
+	var s := StyleBoxFlat.new()
+	s.bg_color = m.col.bg
+	s.set_corner_radius_all(32)
+	p.add_theme_stylebox_override("panel", s)
+	p.size = box
+	m.overlay.add_child(p)
+	var o: Control = m.overlay
+	var place := func(): p.position = ((o.size - p.size) / 2).round()
+	o.resized.connect(place)
+	p.position = ((m.size - box) / 2).round()
+	var l := words(m, title, Rect2(60, 36, box.x - 120, 50), 32, true)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p.add_child(l)
+	return p
+
+static func words(m, t: String, r: Rect2, fs: int, strong := false) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_override("font", Item.BOLD if strong else Item.REG)
+	l.add_theme_font_size_override("font_size", fs)
+	l.add_theme_color_override("font_color", m.col.text if strong else m.col.sub)
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.position = r.position
+	l.size = r.size
+	return l
+
+static func style(m, e: LineEdit) -> void:
+	e.add_theme_font_size_override("font_size", 28)
+	e.add_theme_color_override("font_color", m.col.text)
+	e.add_theme_color_override("font_placeholder_color", m.col.sub)
+	e.add_theme_color_override("caret_color", m.col.accent)
+	for on in [false, true]:
+		var s := StyleBoxFlat.new()
+		s.bg_color = m.col.card
+		s.border_color = m.col.accent if on else m.col.line
+		s.set_border_width_all(4)
+		s.set_corner_radius_all(18)
+		s.content_margin_left = 24
+		s.content_margin_right = 24
+		s.draw_center = not on
+		e.add_theme_stylebox_override("focus" if on else "normal", s)
+
+static func field(m, p: Panel, r: Rect2, value: String, hint: String) -> LineEdit:
+	var e := LineEdit.new()
+	style(m, e)
+	e.text = value
+	e.placeholder_text = hint
+	e.position = r.position
+	e.size = r.size
+	p.add_child(e)
+	return e
+
+static func button(m, p: Panel, r: Rect2, t: String, done: Callable, kind := "button") -> Item:
+	var i := Item.new(m, kind, t)
+	i.position = r.position
+	i.size = r.size
+	i.pressed.connect(done)
+	p.add_child(i)
+	return i
+
+# --- many names at once
+
+static func numbered(list: Array, stem: String, first: String) -> Array:
+	var from := first.to_int() if first.is_valid_int() else 1
+	var digits := maxi(first.length() if first.begins_with("0") else 1, str(from + list.size() - 1).length())
+	var res := []
+	for i in list.size():
+		res.append("%s%s%s" % [stem, str(from + i).pad_zeros(digits), ending(list[i])])
+	return res
+
+static func ending(e: Dictionary) -> String:
+	var dot: int = e.name.rfind(".")
+	return e.name.substr(dot) if dot > 0 and e.kind != "folder" else ""
+
+static func stem(e: Dictionary) -> String:
+	return e.name.trim_suffix(ending(e))
+
+static func new_names(mode: int, list: Array, a: String, b: String) -> Array:
+	match mode:
+		0: return numbered(list, a, b)
+		1: return list.map(func(e): return (stem(e).replace(a, b) if a != "" else stem(e)) + ending(e))
+	return list.map(func(e): return a + stem(e) + b + ending(e))
+
+static func rename(m, list: Array, done: Callable) -> void:
+	const MODES := ["番号をつける", "文字を置きかえる", "文字を足す"]
+	const NAMES := [["名前", "最初の番号"], ["さがす文字", "置きかえる文字"], ["前に足す", "後ろに足す"]]
+	var p := panel(m, "%d個の名前を変える" % list.size(), Vector2(1160, 780))
+	var st := {mode = 0}
+	var tabs: Array[Item] = []
+	var heads := []
+	var boxes: Array[LineEdit] = []
+	for i in 2:
+		var x := 60.0 + i * 530
+		heads.append(words(m, "", Rect2(x, 196, 510, 34), 22))
+		p.add_child(heads[i])
+		boxes.append(field(m, p, Rect2(x, 234, 510, 76), "", ""))
+	var lines := []
+	for i in 5:
+		lines.append(words(m, "", Rect2(80, 342 + i * 48, 1000, 44), 24))
+		p.add_child(lines[i])
+	var go := button(m, p, Rect2(600, 640, 500, 84), "名前を変える", func(): pass)
+	button(m, p, Rect2(60, 640, 500, 84), "やめる", func(): m.close_overlay())
+	var show := func():
+		var n := new_names(st.mode, list, boxes[0].text, boxes[1].text)
+		for i in 5:
+			lines[i].text = ("%s   →   %s" % [list[i].name, n[i]]) if i < list.size() else ""
+		if list.size() > 5:
+			lines[4].text = "ほか %d個" % (list.size() - 4)
+	var pick := func(i: int):
+		st.mode = i
+		for k in 3:
+			tabs[k].selected = k == i
+			tabs[k].queue_redraw()
+		for k in 2:
+			heads[k].text = NAMES[i][k]
+		var base := stem(list[0]).rstrip("0123456789")
+		boxes[0].text = "" if i else (base + " " if base == stem(list[0]) else base)
+		boxes[1].text = "1" if i == 0 else ""
+		show.call()
+	for i in 3:
+		tabs.append(button(m, p, Rect2(60 + i * 350, 112, 340, 60), MODES[i], pick.bind(i), "tab"))
+	var ok := func():
+		var n := new_names(st.mode, list, boxes[0].text, boxes[1].text)
+		var pairs := []
+		for i in list.size():
+			if n[i] != list[i].name:
+				pairs.append([list[i].id, n[i]])
+		m.close_overlay()
+		if pairs.size():
+			done.call(pairs)
+	go.pressed.connect(ok)
+	for b in boxes:
+		b.text_changed.connect(func(_t): show.call())
+		b.text_submitted.connect(func(_t): ok.call())
+	pick.call(0)
+	boxes[0].grab_focus()
+	boxes[0].select_all()
+
+# --- tags and project
+
+static func split_tags(t: String) -> Array:
+	var res := []
+	for x in t.replace("、", ",").replace("，", ",").split(","):
+		x = x.strip_edges().trim_prefix("#")
+		if x != "" and not x in res:
+			res.append(x)
+	return res
+
+static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
+	var had: Array = list[0].get("tags", []).filter(func(t): return list.all(func(e): return t in e.get("tags", [])))
+	var project: String = list[0].get("project", "")
+	var mixed: bool = list.any(func(e): return e.get("project", "") != project)
+	if mixed:
+		project = ""
+	var p := panel(m, "タグとプロジェクト（%s）" % (list[0].name if list.size() == 1 else "%d個" % list.size()), Vector2(1160, 760))
+	p.add_child(words(m, "タグ（「、」か「,」で区切る）", Rect2(60, 108, 1000, 34), 22))
+	var tags := field(m, p, Rect2(60, 146, 1040, 76), "、".join(had), "例: 旅行、仕事")
+	p.add_child(words(m, "プロジェクトID", Rect2(60, 354, 1000, 34), 22))
+	var proj := field(m, p, Rect2(60, 392, 1040, 76), project, "ばらばらです（入力すると全部そろえます）" if mixed else "例: P-001")
+	var sync := []
+	# Those used before, to press instead of typing.
+	for row in [[known.get("tags", []), 238.0, tags], [known.get("projects", []), 484.0, proj]]:
+		var x := 60.0
+		for t in row[0]:
+			var w := minf(Item.BOLD.get_string_size(t, 0, -1, 24).x + 48, 300)
+			if x + w > 1100:
+				break
+			var box: LineEdit = row[2]
+			var i := button(m, p, Rect2(x, row[1], w, 56), t, func():
+				if box == proj:
+					box.text = "" if box.text == t else t
+				else:
+					var now := split_tags(box.text)
+					if t in now: now.erase(t)
+					else: now.append(t)
+					box.text = "、".join(now)
+				for s in sync: s.call(), "tab")
+			sync.append(func():
+				i.selected = box.text.strip_edges() == t if box == proj else t in split_tags(box.text)
+				i.queue_redraw())
+			x += w + 10
+	for s in sync: s.call()
+	var ok := func():
+		var now := split_tags(tags.text)
+		var to = proj.text.strip_edges()
+		if to == project:
+			to = null
+		m.close_overlay()
+		done.call({add = now.filter(func(t): return not t in had), remove = had.filter(func(t): return not t in now), project = to})
+	for e in [tags, proj]:
+		e.text_changed.connect(func(_t): for s in sync: s.call())
+		e.text_submitted.connect(func(_t): ok.call())
+	button(m, p, Rect2(60, 620, 500, 84), "やめる", func(): m.close_overlay())
+	button(m, p, Rect2(600, 620, 500, 84), "決定", ok)
+	tags.grab_focus()
+	tags.caret_column = tags.text.length()
+
+# --- properties
+
+static func bytes(n: float) -> String:
+	var u := ["B", "KB", "MB", "GB", "TB"]
+	var i := 0
+	var x := n
+	while x >= 1000 and i < 4:
+		x /= 1000
+		i += 1
+	return ("%d %s" if i == 0 or x >= 100 else "%.1f %s") % [x, u[i]]
+
+static func date(t: int) -> String:
+	var d := Time.get_datetime_dict_from_unix_time(t + Time.get_time_zone_from_system().bias * 60)
+	return "%d年%d月%d日  %d:%02d" % [d.year, d.month, d.day, d.hour, d.minute]
+
+static func details(m, list: Array, d: Dictionary) -> void:
+	var rows := []
+	if list.size() == 1:
+		rows.append(["場所", list[0].id.get_base_dir()])
+	rows.append(["大きさ", bytes(d.size)])
+	if list.size() > 1 or list[0].kind == "folder":
+		var inner: int = d.folders - (1 if list.size() == 1 else 0)
+		rows.append(["ファイル数", "%d個" % d.files + ("（フォルダー %d個）" % inner if inner else "")])
+	rows.append(["最終更新日", date(d.mtime)])
+	if d.has("pixels"):
+		rows.append(["画像の大きさ", d.pixels])
+	if d.has("seconds"):
+		rows.append(["長さ", "%d:%02d" % [int(d.seconds) / 60, int(d.seconds) % 60]])
+	if list.size() == 1:
+		rows.append(["タグ", "、".join(d.get("tags", [])) if d.has("tags") else "なし"])
+		rows.append(["プロジェクトID", d.get("project", "なし")])
+	var h := 250.0 + rows.size() * 62
+	var p := panel(m, list[0].name if list.size() == 1 else "%d個のプロパティ" % list.size(), Vector2(960, h))
+	for i in rows.size():
+		p.add_child(words(m, rows[i][0], Rect2(70, 112 + i * 62, 260, 56), 24))
+		p.add_child(words(m, rows[i][1], Rect2(330, 112 + i * 62, 570, 56), 26, true))
+	m.quiet = true
+	button(m, p, Rect2(180, h - 116, 600, 84), "閉じる", func(): m.close_overlay()).grab_focus()

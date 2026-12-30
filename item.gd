@@ -41,6 +41,7 @@ var halo_big := Vector3.ZERO   # half size and radius it grows to
 var halo_pop := false          # chosen with the mouse
 var halo_still := false        # appears in place instead of sliding in
 var thumb: Texture2D
+var over: Control               # file: the check mark and tags, above the picture
 var dragging := false
 
 func _init(m, k: String, t := "", ic := "") -> void:
@@ -51,6 +52,39 @@ func _init(m, k: String, t := "", ic := "") -> void:
 	focus_mode = Control.FOCUS_ALL
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	if kind == "file":
+		over = Control.new()
+		over.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		over.set_anchors_preset(Control.PRESET_FULL_RECT)
+		over.draw.connect(draw_over)
+		add_child(over)
+
+func draw_over() -> void:
+	var C: Dictionary = main.col
+	if selected:
+		var s := StyleBoxFlat.new()
+		s.bg_color = Color(C.accent, 0.28)
+		s.border_color = C.accent
+		s.set_border_width_all(5)
+		s.set_corner_radius_all(24)
+		over.draw_style_box(s, Rect2(Vector2.ZERO, size))
+		var c := Vector2(size.x - 32, 32)
+		over.draw_circle(c, 19, C.accent, true, -1, true)
+		over.draw_polyline(PackedVector2Array([c + Vector2(-8, 0), c + Vector2(-2, 7), c + Vector2(9, -7)]), Color.WHITE, 4, true)
+	# Project first, then tags, as far as they fit.
+	var x := 12.0
+	var list: Array = ([data.project] if data.has("project") else []) + data.get("tags", [])
+	for i in list.size():
+		var t := ellipsis(BOLD, str(list[i]), 130, 17)
+		var w := BOLD.get_string_size(t, 0, -1, 17).x + 20
+		if x + w > size.x - (60 if selected else 12):
+			break
+		var s := StyleBoxFlat.new()
+		s.bg_color = C.accent if i == 0 and data.has("project") else Color(0.12, 0.12, 0.14, 0.86)
+		s.set_corner_radius_all(14)
+		over.draw_style_box(s, Rect2(x, 12, w, 28))
+		over.draw_string(BOLD, Vector2(x + 10, 32), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color.WHITE)
+		x += w + 6
 
 func _ready() -> void:
 	focus_entered.connect(func():
@@ -117,6 +151,8 @@ func set_thumb(t: Texture2D, video: bool) -> void:
 			p.draw_circle(c, 36, Color(0, 0, 0, 0.6), true, -1, true)
 			p.draw_colored_polygon(PackedVector2Array([c + Vector2(-11, -17), c + Vector2(19, 0), c + Vector2(-11, 17)]), Color.WHITE))
 		add_child(p)
+	if over:
+		move_child(over, -1)
 	queue_redraw()
 
 func _viewer_input(e: InputEvent) -> void:
@@ -167,7 +203,7 @@ func _gui_input(e: InputEvent) -> void:
 			elif kind == "task" and close_rect().has_point(e.position):
 				if not e.pressed:
 					closed.emit()
-			elif not e.pressed and Rect2(Vector2.ZERO, size).has_point(e.position):
+			elif not e.pressed and not main.banding and Rect2(Vector2.ZERO, size).has_point(e.position):
 				_press(e)
 			accept_event()
 		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
@@ -187,6 +223,7 @@ func _press(e: InputEvent = null) -> void:
 	# Ctrl means "open next to the app I was using".
 	main.ctrl = main.ctrl_next or (e is InputEventWithModifiers and e.ctrl_pressed)
 	main.ctrl_next = false
+	main.shift = e is InputEventWithModifiers and e.shift_pressed
 	main.sound("ok")
 	pressed.emit()
 

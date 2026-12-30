@@ -17,7 +17,12 @@ var path := ""
 var entries := []             # everything on this page, in display order
 var all := []                 # photos of every album
 var newest := false
-var clip := {}                # {op, path, name} waiting to be pasted
+var clip := {}                # {op, paths, name} waiting to be pasted
+var marks := {}               # chosen entries: id -> true
+var mark_from := 0            # where Shift+click counts from
+var band: Panel               # the rectangle being drawn with the mouse
+var band_at := Vector2.INF    # where it began, in the list; INF while no button is down
+var band_kept := {}           # chosen before it began
 var ticket := 0               # stale listings are dropped
 var keep := ""                # entry to focus after the next listing
 var viewer: Item
@@ -108,6 +113,7 @@ func pick_tab(i: int) -> void:
 	tab = i
 	mark_tab()
 	keep = ""
+	marks.clear()
 	if photos:
 		show_album()
 	else:
@@ -124,6 +130,7 @@ func show_dir(p: String) -> void:
 			return
 		if path != p:
 			scroll.scroll_vertical = 0
+			marks.clear()
 		path = p
 		entries = d.get("entries", [])
 		order()
@@ -170,6 +177,11 @@ func fill(none: String) -> void:
 	m.clear(grid)
 	empty.text = none
 	empty.visible = entries.is_empty()
+	var here := {}
+	for e in entries:
+		if marks.has(e.id):
+			here[e.id] = true
+	marks = here
 	m.top.queue_redraw()
 	var at := 0
 	for i in entries.size():
@@ -204,6 +216,7 @@ func add_chunk() -> void:
 		it.mouse_filter = Control.MOUSE_FILTER_PASS
 		it.pressed.connect(func(): press(i))
 		it.options.connect(menu.bind(e))
+		it.selected = marks.has(e.id)
 		grid.add_child(it)
 		if e.kind in ["image", "video"]:
 			m.want_thumb(it, e.id)
@@ -223,6 +236,14 @@ func more_if_needed() -> void:
 
 func press(i: int) -> void:
 	var e: Dictionary = entries[i]
+	if m.shift and marks.size():
+		for k in range(mini(i, mark_from), maxi(i, mark_from) + 1):
+			marks[entries[k].id] = true
+		show_marks()
+		return
+	if m.ctrl or marks.size():
+		mark(i)
+		return
 	if e.kind == "folder":
 		keep = ""
 		show_dir(e.id)
@@ -232,7 +253,11 @@ func press(i: int) -> void:
 		m.open_file(e)
 
 func up() -> bool:
-	# Back goes to the folder above until the top of this place.
+	# Back lets go of the chosen ones first, then goes to the folder above until the top of this place.
+	if marks.size():
+		marks.clear()
+		show_marks()
+		return true
 	if photos or tab >= tabs.size() or path == tabs[tab].path or path == "/" or path == "":
 		return false
 	keep = path
@@ -240,6 +265,8 @@ func up() -> bool:
 	return true
 
 func title() -> String:
+	if marks.size():
+		return "%d個を選択中" % marks.size()
 	if photos:
 		return "写真"
 	if tab < tabs.size() and path != tabs[tab].path:
@@ -253,37 +280,174 @@ func toggle_order() -> void:
 	keep = f.data.get("id", "") if f is Item else ""
 	show_dir(path)
 
+# --- choosing several
+
+func mark(i: int) -> void:
+	var id: String = entries[i].id
+	if marks.has(id):
+		marks.erase(id)
+	else:
+		marks[id] = true
+	mark_from = i
+	show_marks()
+
+func mark_all() -> void:
+	for e in entries:
+		marks[e.id] = true
+	show_marks()
+
+func show_marks() -> void:
+	for it in grid.get_children():
+		var on: bool = marks.has(it.data.get("id", ""))
+		if it.selected != on:
+			it.selected = on
+			it.over.queue_redraw()
+	m.top.queue_redraw()
+	m.hints.queue_redraw()
+
+func chosen(e: Dictionary) -> Array:
+	# A menu on one of the chosen is about all of them, on another file only about that one.
+	return entries.filter(func(x): return marks.has(x.id)) if marks.has(e.id) else [e]
+
+func in_list(p: Vector2) -> Vector2:
+	return p - scroll.global_position + Vector2(0, scroll.scroll_vertical)
+
+func _input(e: InputEvent) -> void:
+	if m.lib.get(m.page) != self or m.overlay:
+		drop_band()
+		return
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		if not e.pressed:
+			drop_band()
+		elif absf(e.position.y - scroll.get_global_rect().get_center().y) < scroll.size.y / 2 and e.position.x < scroll.get_global_rect().end.x - 24:
+			# From the margins beside the list as well.
+			band_at = in_list(e.position)
+			band_kept = marks.duplicate() if e.ctrl_pressed or e.shift_pressed else {}
+	elif e is InputEventMouseMotion and band_at != Vector2.INF:
+		if not e.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			drop_band()
+		elif band or in_list(e.position).distance_to(band_at) > 14:
+			pull_band()
+	elif e is InputEventKey and e.pressed and e.keycode == KEY_A and e.ctrl_pressed and entries.size():
+		mark_all()
+		m.get_viewport().set_input_as_handled()
+
+func pull_band() -> void:
+	if not band:
+		band = Panel.new()
+		band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var s := StyleBoxFlat.new()
+		s.bg_color = Color(m.col.accent, 0.18)
+		s.border_color = m.col.accent
+		s.set_border_width_all(2)
+		s.set_corner_radius_all(8)
+		band.add_theme_stylebox_override("panel", s)
+		band.z_index = 3
+		root.add_child(band)
+		m.banding = true
+	var box := Rect2(band_at, Vector2.ZERO).expand(in_list(root.get_viewport().get_mouse_position()))
+	var view := Rect2(scroll.position, scroll.size)
+	var seen := Rect2(box.position - Vector2(0, scroll.scroll_vertical) + scroll.position, box.size).intersection(view)
+	band.position = seen.position
+	band.size = seen.size
+	marks = band_kept.duplicate()
+	for i in grid.get_child_count():
+		var it: Control = grid.get_child(i)
+		if Rect2(in_list(it.global_position), it.size).intersects(box):
+			marks[entries[i].id] = true
+			mark_from = i
+	show_marks()
+
+func _process(dt: float) -> void:
+	# Held at the edge, the list moves on under the rectangle.
+	if not band:
+		return
+	var y := root.get_viewport().get_mouse_position().y - scroll.global_position.y
+	var push := minf(y - 50, 0) + maxf(y - scroll.size.y + 50, 0)
+	if push != 0:
+		scroll.send(scroll.goal + push * 14 * dt)
+	pull_band()
+
+func drop_band() -> void:
+	band_at = Vector2.INF
+	if band:
+		band.queue_free()
+		band = null
+		# The release still reaches the file under the pointer, and must not open it.
+		(func(): m.banding = false).call_deferred()
+
+# --- the menu
+
 func menu(e: Dictionary) -> void:
+	var list := chosen(e)
+	var one := list.size() == 1
+	var ids := list.map(func(x): return x.id)
 	var b := []
-	if e.kind != "folder":
-		b.append(["スマホに送る", share.bind(e), false])
-		b.append(["アプリで開く", func(): m.open_file(e), false])
+	if list.all(func(x): return x.kind != "folder"):
+		b.append(["スマホに送る", share.bind(list), false])
+		if one:
+			b.append(["アプリで開く", func(): m.open_file(e), false])
 	if photos:
-		b.append(["入っているフォルダーを見る", func(): m.lib.files.reveal(e.id), false])
+		if one:
+			b.append(["入っているフォルダーを見る", func(): m.lib.files.reveal(e.id), false])
 	else:
 		if clip.size():
 			b.append(["ここに貼り付ける（%s）" % short(clip.name), paste, false])
-		b.append(["コピー", func(): take("copy", e), false])
-		b.append(["移動する", func(): take("move", e), false])
-		b.append(["名前を変える", func(): m.ask("新しい名前", e.name, func(t): work(["rename", e.id, t])), false])
+		b.append(["コピー", take.bind("copy", list), false])
+		b.append(["移動する", take.bind("move", list), false])
+	if one:
+		b.append(["名前を変える", func(): m.ask("新しい名前", e.name, func(t): work([e.id], "rename", {pairs = [[e.id, t]]})), false])
+	else:
+		b.append(["まとめて名前を変える", func(): Forms.rename(m, list, func(p): work(ids, "rename", {pairs = p})), false])
+	b.append(["タグとプロジェクト", tag.bind(list), false])
+	if not targets(list).is_empty():
+		b.append(["ほかの形式に変換", choose_format.bind(list), false])
+	if not photos:
+		b.append(["ZIPで圧縮", func(): m.toast("圧縮しています…"); work(ids, "zip"), false])
+	b.append(["プロパティ", func(): m.api(["files", "details", JSON.stringify({paths = ids})], func(d): if d.get("ok", false) and not m.overlay: Forms.details(m, list, d)), false])
+	b.append(["選択をやめる" if marks.has(e.id) else "選択する", func(): mark(entries.find(e)), false])
+	if not photos:
 		b.append(["新しいフォルダーを作る", new_folder, false])
-	b.append(["ごみ箱に入れる", func(): m.dialog("「%s」をごみ箱に入れますか？" % short(e.name), [["やめる", Callable(), false], ["ごみ箱に入れる", func(): work(["trash", e.id], beside(e)), true]]), true])
+	var what := "「%s」" % short(e.name) if one else "%d個" % list.size()
+	b.append(["ごみ箱に入れる", func(): m.dialog("%sをごみ箱に入れますか？" % what, [["やめる", Callable(), false], ["ごみ箱に入れる", func(): work(ids, "trash", {}, beside(list)), true]]), true])
 	b.append(["閉じる", Callable(), false])
-	m.dialog(e.name, b)
+	m.dialog(e.name if one else "%d個を選択中" % list.size(), b)
+
+func tag(list: Array) -> void:
+	m.api(["files", "known", "{}"], func(k):
+		if not m.overlay:
+			Forms.label(m, list, k, func(d): work(list.map(func(x): return x.id), "label", d)))
+
+func targets(list: Array) -> Array:
+	# [extension, name] that at least one of them can become.
+	const TO := [["png", "PNG", ["image"]], ["jpg", "JPG", ["image"]], ["webp", "WebP", ["image"]], ["mp4", "MP4（動画）", ["video"]],
+		["mp3", "MP3（音だけ）", ["video", "audio"]], ["wav", "WAV（音だけ）", ["video", "audio"]]]
+	return TO.filter(func(t): return list.any(func(x): return x.kind in t[2] and x.name.get_extension().to_lower() != t[0]))
+
+func choose_format(list: Array) -> void:
+	var b := []
+	for t in targets(list):
+		b.append([t[1], func():
+			m.toast("%sに変換しています…" % t[0].to_upper())
+			work(list.map(func(x): return x.id), "convert", {to = t[0]}), false])
+	b.append(["やめる", Callable(), false])
+	m.dialog("どの形式に変換しますか？", b)
 
 # --- sending to a phone (KDE Connect)
 
 func share_current() -> void:
 	var f = m.get_viewport().gui_get_focus_owner()
 	if m.overlay:
-		share(entries[view_at])
+		share([entries[view_at]])
+	elif marks.size():
+		share(entries.filter(func(x): return marks.has(x.id)))
 	elif f is Item and f.kind == "file":
-		share(f.data)
+		share([f.data])
 	else:
 		m.toast("送るファイルを選んでください")
 
-func share(e: Dictionary) -> void:
-	if e.kind == "folder":
+func share(e: Array) -> void:
+	if e.any(func(x): return x.kind == "folder"):
 		m.toast("フォルダーは送れません。中のファイルを選んでください")
 		return
 	m.dialog("スマホを探しています…", [["やめる", Callable(), false]])
@@ -294,7 +458,7 @@ func share(e: Dictionary) -> void:
 		m.close_overlay()
 		choose_phone(e, d.get("devices", [])))
 
-func choose_phone(e: Dictionary, list: Array) -> void:
+func choose_phone(e: Array, list: Array) -> void:
 	var b := []
 	for p in list:
 		if p.paired and p.share:
@@ -307,19 +471,22 @@ func choose_phone(e: Dictionary, list: Array) -> void:
 		b.append(["もう一度探す", share.bind(e), false])
 	b.append(["やめる", Callable(), false])
 	if ready:
-		m.dialog("「%s」を送る" % short(e.name), b)
+		m.dialog(("「%s」を送る" % short(e[0].name)) if e.size() == 1 else "%d個を送る" % e.size(), b)
 	elif list.size():
 		m.dialog("登録するスマホを選んでください", b)
 	else:
 		m.dialog("スマホが見つかりません", b)
 		m.toast("スマホでKDE Connectを開き、同じWi-Fiにつないでください")
 
-func send(e: Dictionary, p: Dictionary) -> void:
-	m.toast("%s に送っています…" % p.name)
-	m.api(["share", p.id, e.id], func(d):
+func send(e: Array, p: Dictionary, at := 0) -> void:
+	m.toast("%s に送っています…%s" % [p.name, "（%d / %d）" % [at + 1, e.size()] if e.size() > 1 else ""])
+	m.api(["share", p.id, e[at].id], func(d):
+		if d.get("ok", false) and at + 1 < e.size():
+			send(e, p, at + 1)
+			return
 		m.toast("%s へ送信しました。スマホの通知を確認してください" % p.name if d.get("ok", false) else "送れませんでした。スマホの接続を確かめてください"))
 
-func pair(e: Dictionary, p: Dictionary) -> void:
+func pair(e: Array, p: Dictionary) -> void:
 	m.dialog("スマホの画面で許可してください", [["やめる", Callable(), false]])
 	var o = m.overlay
 	m.api(["pair", p.id], func(d):
@@ -348,14 +515,24 @@ func page_menu() -> void:
 func short(s: String) -> String:
 	return s if s.length() < 16 else s.left(14) + "…"
 
-func beside(e: Dictionary) -> String:
-	for i in entries.size():
-		if entries[i].id == e.id and entries.size() > 1:
-			return entries[i + 1 if i + 1 < entries.size() else i - 1].id
-	return ""
+func beside(list: Array) -> String:
+	# Which one to stand on when these are gone.
+	var ids := list.map(func(x): return x.id)
+	var last := ""
+	var passed := false
+	for e in entries:
+		if e.id in ids:
+			passed = true
+		elif passed:
+			return e.id
+		else:
+			last = e.id
+	return last
 
-func take(op: String, e: Dictionary) -> void:
-	clip = {op = op, path = e.id, name = e.name}
+func take(op: String, list: Array) -> void:
+	clip = {op = op, paths = list.map(func(x): return x.id), name = list[0].name if list.size() == 1 else "%d個" % list.size()}
+	marks.clear()
+	show_marks()
 	m.toast("入れたいフォルダーを開いて、メニューから「ここに貼り付ける」を選んでください")
 
 func paste() -> void:
@@ -363,23 +540,37 @@ func paste() -> void:
 	if c.op == "move":
 		clip = {}
 	m.toast("貼り付けています…")
-	work([c.op, c.path, path])
+	work(c.paths, c.op, {to = path})
 
 func new_folder() -> void:
-	m.ask("フォルダーの名前", "新しいフォルダー", func(t): work(["mkdir", path, t]))
+	m.ask("フォルダーの名前", "新しいフォルダー", func(t): call_files(["file", "mkdir", path, t], "mkdir", ""))
 
-func work(args: Array, focus := "") -> void:
+func work(ids: Array, op: String, more := {}, focus := "") -> void:
+	var a := {paths = ids}
+	a.merge(more)
+	call_files(["files", op, JSON.stringify(a)], op, focus if focus != "" else ids[0])
+
+func call_files(args: Array, op: String, focus: String) -> void:
 	var here := path
-	m.api(["file"] + args, func(d):
-		if not d.get("ok"):
+	m.api(args, func(d):
+		if not d.get("ok", false):
 			m.toast(d.get("error", "うまくいきませんでした"))
 			return
-		m.toast({trash = "ごみ箱に入れました", rename = "名前を変えました", mkdir = "フォルダーを作りました", copy = "コピーしました", move = "移動しました"}[args[0]])
+		var t: String = {trash = "ごみ箱に入れました", rename = "名前を変えました", mkdir = "フォルダーを作りました", copy = "コピーしました", move = "移動しました", zip = "ZIPにまとめました", convert = "変換しました", label = "タグを保存しました"}[op]
+		if int(d.get("count", 1)) > 1:
+			t = "%d個を%s" % [d.count, t.trim_prefix("名前を").trim_prefix("ZIPに")] if op != "rename" else "%d個の名前を変えました" % d.count
+		if int(d.get("failed", 0)) > 0:
+			t += "（%d個はできませんでした）" % d.failed
+		m.toast(t)
+		if op != "label":
+			marks.clear()
+		if m.overlay and m.lib.get(m.page) == self:
+			return                  # busy with something else by now; it is listed afresh later
 		if photos:
 			keep = focus
 			load_photos()
 		elif path == here:
-			keep = d.get("path", focus)
+			keep = d.get("path", "") if d.get("path", "") != "" else focus
 			show_dir(path))
 
 func reveal(p: String) -> void:

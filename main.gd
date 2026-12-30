@@ -77,6 +77,9 @@ var stage_title := ""
 var stage_tween: Tween
 var stage_n := 0
 var pipe: FileAccess
+var shift := false             # the last press was with Shift
+var banding := false           # files are being chosen with a rectangle
+var browser := ""              # desktop file of the default browser
 var pipe_thread: Thread
 var shell_pid := 0
 var shell_falls: Array = []    # when shell.py ended by itself
@@ -164,6 +167,7 @@ func _ready() -> void:
 	api(["apps"], func(d):
 		apps = d.get("steam", []) + d.get("apps", [])
 		user = d.get("user", "")
+		browser = d.get("browser", "")
 		for a in apps:
 			by_id[a.id] = a
 		if cfg.pins.is_empty():
@@ -212,9 +216,11 @@ func _draw() -> void:
 # ------------------------------------------------------------ backend
 
 func api(args: Array, cb := Callable()) -> void:
+	# OS.execute hands its arguments to a shell inside double quotes without escaping them, so
+	# a file name with " or $( ) in it would break the call or even run as a command.
 	var a := PackedStringArray([backend])
 	for x in args:
-		a.append(str(x))
+		a.append(str(x).replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("`", "\\`"))
 	var t := Thread.new()
 	threads.append(t)
 	t.start(func():
@@ -565,7 +571,7 @@ func build_home() -> void:
 	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
 	more.pressed.connect(go.bind("apps"))
 	add_tile(more)
-	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", open.bind("https://www.google.com")], ["ファイル", "files", go.bind("files")], ["写真", "photo", go.bind("photos")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
+	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", web], ["ファイル", "files", go.bind("files")], ["写真", "photo", go.bind("photos")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
 		var i := Item.new(self, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])
@@ -1311,7 +1317,19 @@ func later(key: String, args: Array) -> void:
 
 # ------------------------------------------------------------ actions
 
-func launch(a: Dictionary, again := false) -> void:
+func web() -> void:
+	# A new tab in the browser that is already open, shown like any other app.
+	const START := "https://www.google.com"
+	var ids := windows_of(browser)
+	if ids.size():
+		open(START)
+		switch_to(ids[0])
+	elif by_id.has(browser):
+		launch(by_id[browser], false, START)
+	else:
+		open(START)
+
+func launch(a: Dictionary, again := false, url := "") -> void:
 	if page == "stage":
 		return
 	var open_ids := windows_of(a.id)
@@ -1326,6 +1344,8 @@ func launch(a: Dictionary, again := false) -> void:
 	var n := stage_n
 	if a.kind == "steam":
 		api(["launch-steam", a.appid])
+	elif url != "":
+		open(url)
 	else:
 		api(["launch", a.path])
 	await get_tree().create_timer(1.2).timeout
@@ -2042,18 +2062,7 @@ func ask(t: String, value: String, done: Callable) -> void:
 		slots[1].pressed.disconnect(c.callable)
 	slots[1].pressed.connect(ok)
 	e.text = value
-	e.add_theme_font_size_override("font_size", 28)
-	e.add_theme_color_override("font_color", col.text)
-	e.add_theme_color_override("caret_color", col.accent)
-	var s := StyleBoxFlat.new()
-	s.bg_color = col.card
-	s.border_color = col.accent
-	s.set_border_width_all(4)
-	s.set_corner_radius_all(18)
-	s.content_margin_left = 24
-	s.content_margin_right = 24
-	e.add_theme_stylebox_override("normal", s)
-	e.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	Forms.style(self, e)
 	e.text_submitted.connect(func(_t): ok.call())
 	p.add_child(e)
 	e.grab_focus()
@@ -2161,13 +2170,14 @@ func close_overlay() -> void:
 
 func dialog(t: String, buttons: Array) -> void:
 	show_overlay("Dialog")
-	var h := 150.0 + buttons.size() * 104
+	var wide := buttons.size() > 6
+	var h := 150.0 + (ceilf(buttons.size() / 2.0) if wide else float(buttons.size())) * 104
 	var p := Panel.new()
 	var s := StyleBoxFlat.new()
 	s.bg_color = col.bg
 	s.set_corner_radius_all(32)
 	p.add_theme_stylebox_override("panel", s)
-	p.size = Vector2(720, h)
+	p.size = Vector2(1160 if wide else 720, h)
 	p.position = (size - p.size) / 2
 	overlay.add_child(p)
 	var o := overlay
@@ -2180,7 +2190,7 @@ func dialog(t: String, buttons: Array) -> void:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	l.position = Vector2(40, 40)
-	l.size = Vector2(640, 50)
+	l.size = Vector2(p.size.x - 80, 50)
 	overlay.set_meta("label", l)
 	overlay.set_meta("panel", p)
 	p.add_child(l)
@@ -2191,6 +2201,10 @@ func dialog(t: String, buttons: Array) -> void:
 		i.danger = b[2]
 		i.position = Vector2(60, y)
 		i.size = Vector2(600, 84)
+		if wide:
+			var n := p.get_child_count() - 1
+			i.position = Vector2(60 + (n % 2) * 530, 120 + n / 2 * 104)
+			i.size.x = 510
 		i.pressed.connect(func():
 			close_overlay()
 			if b[1].is_valid():
@@ -2325,6 +2339,8 @@ func draw_hints() -> void:
 		h.append(["SELECT", "開いているアプリ" if page == "home" else "もとの画面", func(): cmd("tasks")])
 	if lib.has(page):
 		h.append(["R3" if pad else "R", "共有", share])
+		if lib[page].marks.size():
+			h[1][1] = "選択をやめる"
 	if page == "files":
 		h.append(["Y" if pad else "S", "名前順にする" if lib.files.newest else "新しい順にする", sort_files])
 	if page in ["apps", "tasks"] or lib.has(page):

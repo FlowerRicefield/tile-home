@@ -732,6 +732,7 @@ def main():
     c = a[0]
     if c == "apps":
         out({"apps": list_apps(), "steam": list_steam(), "user": os.environ.get("USER", ""),
+             "browser": run(["xdg-settings", "get", "default-web-browser"]),
              "face": next((p for p in (os.path.join(HOME, ".face.icon"), os.path.join(HOME, ".face"))
                            if os.path.exists(p)), "")})
     elif c == "icon":
@@ -840,6 +841,8 @@ def main():
         out({"files": {p: files.scaled(p, int(a[1]), int(a[2])) for p in a[3:]}})
     elif c == "file":
         out(files.operate(*a[1:]))
+    elif c == "files":        # several at once: files OP JSON
+        out(files.many(a[1], json.loads(a[2])))
     elif c == "open-file":
         spawn(["xdg-open", a[1]])
         out({"app": files.default_app(a[1])})

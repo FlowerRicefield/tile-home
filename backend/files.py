@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import time
+import zipfile
 
 HOME = os.environ.get("TILE_HOME_FILES") or os.path.expanduser("~")
 THUMBS = os.path.join(os.path.expanduser("~"), ".cache", "tile-home", "thumbs")
@@ -62,6 +63,258 @@ def places():
     return [{"name": n, "path": p} for n, p in res if os.path.isdir(p)]
 
 
+# Tags and project live on the file itself, so they follow it when it is renamed or moved.
+# user.xdg.tags is what Dolphin and Baloo use too.
+TAGS, PROJECT = "user.xdg.tags", "user.tile-home.project"
+KNOWN = os.path.join(HOME, ".config", "tile-home", "labels.json")
+
+
+def attr(path, name):
+    try:
+        return os.getxattr(path, name).decode(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def labels(path):
+    res = {}
+    tags = [t.strip() for t in attr(path, TAGS).split(",") if t.strip()]
+    if tags:
+        res["tags"] = tags
+    project = attr(path, PROJECT)
+    if project:
+        res["project"] = project
+    return res
+
+
+def known():
+    """Every tag and project used so far, latest first."""
+    try:
+        with open(KNOWN) as f:
+            d = json.load(f)
+        return {"tags": d["tags"], "projects": d["projects"]}
+    except (OSError, ValueError, KeyError):
+        return {"tags": [], "projects": []}
+
+
+def set_attr(path, name, value):
+    if value:
+        os.setxattr(path, name, value.encode())
+    elif attr(path, name):
+        os.removexattr(path, name)
+
+
+def label(paths, add, remove, project):
+    """project None: leave as it is."""
+    for p in paths:
+        tags = [t for t in labels(p).get("tags", []) if t not in remove]
+        set_attr(p, TAGS, ",".join(tags + [t for t in add if t not in tags]))
+        if project is not None:
+            set_attr(p, PROJECT, project)
+    k = known()
+    k["tags"] = (add + [t for t in k["tags"] if t not in add])[:200]
+    if project:
+        k["projects"] = ([project] + [x for x in k["projects"] if x != project])[:200]
+    os.makedirs(os.path.dirname(KNOWN), exist_ok=True)
+    with open(KNOWN + ".new", "w") as f:
+        json.dump(k, f, ensure_ascii=False)
+    os.replace(KNOWN + ".new", KNOWN)
+    return {"ok": True}
+
+
+def rename_many(pairs):
+    """[[path, new name]]: all of them or none, also when names are swapped around."""
+    froms = {p for p, _ in pairs}
+    news = [os.path.join(os.path.dirname(p), n) for p, n in pairs]
+    if any(bad_name(n) or len(n.encode()) > 255 for _, n in pairs):
+        return {"ok": False, "error": "使えない名前があります"}
+    if len(set(news)) < len(news):
+        return {"ok": False, "error": "同じ名前が2つできてしまいます"}
+    if any(os.path.lexists(n) and n not in froms for n in news):
+        return {"ok": False, "error": "同じ名前のものがあります"}
+    done = []
+    try:
+        for i, (p, _) in enumerate(pairs):
+            tmp = os.path.join(os.path.dirname(p), f".tile-home-{os.getpid()}-{i}")
+            os.rename(p, tmp)
+            done.append((p, tmp))
+        for i, n in enumerate(news):
+            os.rename(done[i][1], n)
+            done[i] = (done[i][0], n)
+    except OSError:
+        # Two steps back as well: an old name may be taken by a new one.
+        for i, (p, now) in enumerate(done):
+            tmp = os.path.join(os.path.dirname(p), f".tile-home-{os.getpid()}-{i}")
+            if now != tmp:
+                os.rename(now, tmp)
+            done[i] = (p, tmp)
+        for p, tmp in done:
+            os.rename(tmp, p)
+        raise
+    return {"ok": True, "path": news[0], "count": len(news)}
+
+
+def pack(paths):
+    folder = os.path.dirname(paths[0])
+    first = os.path.basename(paths[0])
+    if len(paths) > 1:
+        name = os.path.basename(folder) or "まとめ"
+    else:
+        name = first if os.path.isdir(paths[0]) else os.path.splitext(first)[0]
+    dst = free_name(folder, name + ".zip")
+    tmp = os.path.join(folder, f".tile-home-{os.getpid()}.zip")
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
+            for p in paths:
+                base = os.path.dirname(p)
+                z.write(p, os.path.relpath(p, base))
+                if os.path.isdir(p):
+                    for dp, dns, fns in os.walk(p):
+                        for n in dns + fns:
+                            q = os.path.join(dp, n)
+                            if os.path.isfile(q) or os.path.isdir(q):
+                                z.write(q, os.path.relpath(q, base))
+        os.rename(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return {"ok": True, "path": dst}
+
+
+CONVERT = {
+    "png": ["image"], "jpg": ["image"], "webp": ["image"], "mp4": ["video"], "mp3": ["audio", "video"], "wav": ["audio", "video"],
+}
+
+
+def convert_one(src, to, dst):
+    if to in ("png", "jpg"):
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file(src)
+        except Exception:
+            pb = None                     # a format only ffmpeg knows
+        if pb:
+            pb = pb.apply_embedded_orientation() or pb
+            if to == "jpg" and pb.get_has_alpha():
+                pb = pb.composite_color_simple(pb.get_width(), pb.get_height(), GdkPixbuf.InterpType.NEAREST,
+                                               255, 16, 0xFFFFFF, 0xFFFFFF)
+            pb.savev(dst, "png" if to == "png" else "jpeg", *(([], []) if to == "png" else (["quality"], ["93"])))
+            return
+    args = {
+        "png": ["-frames:v", "1"], "jpg": ["-frames:v", "1", "-q:v", "2"], "webp": ["-quality", "90"],
+        "mp3": ["-vn", "-c:a", "libmp3lame", "-q:a", "2"], "wav": ["-vn", "-c:a", "pcm_s16le"],
+        # Even sizes and 4:2:0, or phones and browsers refuse to play it.
+        "mp4": ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "20", "-preset", "fast", "-pix_fmt", "yuv420p",
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"],
+    }[to]
+    codec = ""
+    if to == "mp4":
+        codec = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt",
+                                "-of", "csv=p=0", src], capture_output=True, text=True).stdout.strip()
+        if codec == "h264,yuv420p":       # already right inside: no need to lose quality
+            args = ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src, *args, dst], capture_output=True, text=True)
+    if r.returncode or not os.path.getsize(dst):
+        raise ValueError(r.stderr[-200:])
+
+
+def convert(paths, to):
+    made, failed = [], 0
+    for p in paths:
+        if kind_of(p) not in CONVERT[to] or p.lower().endswith("." + to):
+            continue
+        folder, name = os.path.split(p)
+        tmp = os.path.join(folder, f".tile-home-{os.getpid()}.{to}")
+        try:
+            convert_one(p, to, tmp)
+            dst = free_name(folder, os.path.splitext(name)[0] + "." + to)
+            os.rename(tmp, dst)
+            made.append(dst)
+            have = labels(p)
+            set_attr(dst, TAGS, ",".join(have.get("tags", [])))
+            set_attr(dst, PROJECT, have.get("project", ""))
+        except Exception:
+            failed += 1
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    return {"ok": bool(made), "path": made[0] if made else "", "count": len(made), "failed": failed,
+            "error": "" if made else "変換できませんでした"}
+
+
+def details(paths):
+    size = files = folders = newest = 0
+    for p in paths:
+        st = os.lstat(p)
+        newest = max(newest, st.st_mtime)
+        if not os.path.isdir(p) or os.path.islink(p):
+            files += 1
+            size += st.st_size
+            continue
+        folders += 1
+        for dp, dns, fns in os.walk(p):
+            folders += len(dns)
+            for n in fns:
+                try:
+                    st = os.lstat(os.path.join(dp, n))
+                except OSError:
+                    continue
+                files += 1
+                size += st.st_size
+                newest = max(newest, st.st_mtime)
+    res = {"ok": True, "size": size, "files": files, "folders": folders, "mtime": int(newest)}
+    if len(paths) == 1:
+        res.update(labels(paths[0]))
+        if kind_of(paths[0]) in ("image", "video", "audio") and os.path.isfile(paths[0]):
+            try:
+                d = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height:format=duration", "-of", "json",
+                                               paths[0]], capture_output=True, text=True, timeout=10).stdout)
+                v = next((s for s in d.get("streams", []) if s.get("width")), {})
+                if v and kind_of(paths[0]) != "audio":
+                    res["pixels"] = f"{v['width']} × {v['height']}"
+                if kind_of(paths[0]) != "image" and d.get("format", {}).get("duration"):
+                    res["seconds"] = round(float(d["format"]["duration"]))
+            except Exception:
+                pass
+    return res
+
+
+def many(op, a):
+    try:
+        if op == "rename":
+            return rename_many(a["pairs"])
+        if op == "zip":
+            return pack(a["paths"])
+        if op == "convert":
+            return convert(a["paths"], a["to"])
+        if op == "details":
+            return details(a["paths"])
+        if op == "label":
+            return label(a["paths"], a["add"], a["remove"], a["project"])
+        if op == "known":
+            return known()
+        # trash, copy, move: one after the other; the first problem is reported
+        done, error, path = 0, "", ""
+        for p in a["paths"]:
+            r = operate(op, p, *([a["to"]] if "to" in a else []))
+            if r["ok"]:
+                done += 1
+                path = path or r.get("path", "")
+            else:
+                error = error or r.get("error", "")
+        return {"ok": done > 0, "count": done, "failed": len(a["paths"]) - done, "path": path, "error": error}
+    except OSError as e:
+        return {"ok": False, "error": why(e)}
+
+
+def why(e):
+    return {errno.ENOENT: "元のファイルが見つかりません", errno.EACCES: "書き込みが許可されていません",
+            errno.EPERM: "書き込みが許可されていません", errno.EROFS: "書き込みが許可されていません",
+            errno.ENOSPC: "空き容量が足りません", errno.ENOTSUP: "この場所のファイルにはタグを付けられません"}.get(getattr(e, "errno", None), "うまくいきませんでした")
+
+
 def entry(e):
     try:
         st = e.stat()
@@ -69,7 +322,7 @@ def entry(e):
     except OSError:
         return None
     return {"id": e.path, "name": e.name, "kind": "folder" if folder else kind_of(e.name),
-            "size": st.st_size, "mtime": int(st.st_mtime)}
+            "size": st.st_size, "mtime": int(st.st_mtime), **labels(e.path)}
 
 
 def listing(path):
@@ -209,10 +462,7 @@ def operate(op, *a):
                 shutil.copy2(src, dst, follow_symlinks=False)
             return {"ok": True, "path": dst}
     except (OSError, shutil.Error) as e:
-        why = {errno.ENOENT: "元のファイルが見つかりません", errno.EACCES: "書き込みが許可されていません",
-               errno.EPERM: "書き込みが許可されていません", errno.EROFS: "書き込みが許可されていません",
-               errno.ENOSPC: "空き容量が足りません"}
-        return {"ok": False, "error": why.get(getattr(e, "errno", None), "うまくいきませんでした")}
+        return {"ok": False, "error": why(e)}
     return {"ok": False, "error": "?"}
 
 
