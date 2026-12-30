@@ -88,6 +88,7 @@ public:
         for (auto t : {EventType::InputContextFocusOut, EventType::InputContextFocusIn})
             on(t, EventWatcherPhase::PreInputMethod, [this](Event &e) {
                 static_cast<InputContextEvent &>(e).inputContext()->propertyFor(&factory_)->forget();
+                paste_.clear();
             });
     }
 
@@ -212,8 +213,12 @@ private:
     void choose(KeyEvent &e) {
         auto *ic = e.inputContext();
         auto *s = ic->propertyFor(&factory_);
-        if (s->shown.empty()) return;
         auto k = e.rawKey();
+        if (e.isRelease() && !paste_.empty() && (k.sym() == FcitxKey_Alt_L || k.sym() == FcitxKey_Alt_R || k.sym() == FcitxKey_Meta_L)) {
+            if (target_.get() == ic) ask(paste_);
+            paste_.clear();
+        }
+        if (s->shown.empty()) return;
         if (!e.isRelease() && k.sym() == FcitxKey_Escape && s->ours) { s->forget(); refresh(ic); return; }
         if (k.states() != KeyState::Alt || k.sym() < FcitxKey_1 || k.sym() > FcitxKey_3) return;
         size_t i = k.sym() - FcitxKey_1;
@@ -229,12 +234,11 @@ private:
             else erase(ic, n);
             if (c.type) ic->commitString(c.text);
             else {
-                // Alt is still held down: let go of it first, or the app sees Ctrl+Alt+V.
-                ic->forwardKey(Key(FcitxKey_Alt_L, KeyState::Alt), true);
+                // Keys sent from here lose their Ctrl in Wayland apps such as Obsidian, which then type a "v".
+                // So the shell presses the real ones, once Alt is up: together they would be Ctrl+Alt+V.
                 bool term = ic->capabilityFlags().test(CapabilityFlag::Terminal) || ic->program().find("konsole") != std::string::npos;
-                KeyStates mod = term ? KeyStates{KeyState::Ctrl, KeyState::Shift} : KeyStates{KeyState::Ctrl};
-                ic->forwardKey(Key(FcitxKey_v, mod), false);
-                ic->forwardKey(Key(FcitxKey_v, mod), true);
+                paste_ = term ? "paste 1" : "paste 0";
+                target_ = ic->watch();
             }
         }
         s->forget();
@@ -277,6 +281,8 @@ private:
     timespec when_{};
     std::vector<Clip> clips_;
     bool busy_ = false;
+    std::string paste_;            // to ask for when Alt is let go
+    TrackableObjectReference<InputContext> target_;
 };
 
 class Factory : public AddonFactory {

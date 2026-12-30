@@ -128,5 +128,6 @@
 - パスワード管理アプリが `x-kde-passwordManagerHint` を付けたコピーは読まない。印のないパスワードは残る。
 - `Super+V` で開いて選ぶと、元のアプリに戻って Ctrl+V（端末は Ctrl+Shift+V）を送る。ホームから開いたときはコピーだけ。
 - 入力中の候補は fcitx5 の追加部品 `fcitx/suggest.cpp`。変換中は全体、直接入力では直前の文字（英字3、かな2文字から）が、名前・よみの先頭と合うものを3つまで出す。`Alt+1〜3` で置きかえる。打った文字は保存も送信もしない。パスワード欄では動かない。改行のある文章はチャットや端末で送信されないよう、文字入力ではなく貼り付けにする。
+- 貼り付けの Ctrl+V は fcitx5 から送らない（WaylandのElectronアプリでは Ctrl が落ちて「v」になる）。Alt が離されたら `clips.py` → `shell.py` → 仮想キーボードの順で本物のキーとして押す。
 - 部品は fcitx5 の次の起動から効く。すぐ効かせるのは `fcitx/restart.sh`（単に終了させると KWin は起動し直さず、日本語が打てなくなる）。
-- 確認: `bash tests/typing.sh`（本物の fcitx5 と Mozc）、`bash tests/sandbox.sh tests/clips.sh`。
+- 確認: `bash tests/typing.sh`（本物の fcitx5 と Mozc）、`bash tests/typing.sh electron`（Obsidianと同じElectron、WaylandとX11）、`bash tests/sandbox.sh tests/clips.sh`。

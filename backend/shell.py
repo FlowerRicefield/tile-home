@@ -571,7 +571,12 @@ def keep_clips():
     while True:
         try:
             clip_keeper = subprocess.Popen(["/usr/bin/python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clips.py"), "daemon"],
-                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+            pads.ready_keys()
+            for line in clip_keeper.stdout:         # a suggestion was chosen while typing
+                if line.startswith("paste"):
+                    time.sleep(0.05)
+                    pads.keys(47, True, line.split()[1:] == ["1"])
             clip_keeper.wait()
         except OSError:
             pass

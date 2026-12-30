@@ -355,6 +355,10 @@ def daemon():
                 if op == "quit":
                     con.sendall(b"ok\n")
                     os._exit(0)
+                if op == "paste":            # shell.py reads this and presses Ctrl+V
+                    print("paste", arg, flush=True)
+                    con.sendall(b"ok\n")
+                    return
                 with lock:
                     c = db()
                     if op == "copy":

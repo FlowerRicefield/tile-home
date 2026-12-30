@@ -1,6 +1,7 @@
 #!/bin/bash
 # Clipboard history and the suggestions while typing, with the real fcitx5 and Mozc in a private
 # virtual KWin (own dictionary, own clipboard):  bash tests/typing.sh
+# In Electron apps (Obsidian, Hermes):  bash tests/typing.sh electron
 cd "$(dirname "$0")/.."; R=$PWD
 if [ -z "$INNER" ]; then
 	T=$(mktemp -d "${TMPDIR:-$HOME/.cache}/typing.XXXX"); mkdir -p $T/run $T/data/fcitx5/addon $T/config/fcitx5 $T/cache $T/home; chmod 700 $T/run
@@ -8,17 +9,18 @@ if [ -z "$INNER" ]; then
 	sed "s|@LIB@|$T/tilehomesuggest|" fcitx/suggest.conf > $T/data/fcitx5/addon/tilehomesuggest.conf
 	printf '[Groups/0]\nName=d\nDefault Layout=us\nDefaultIM=mozc\n[Groups/0/Items/0]\nName=keyboard-us\n[Groups/0/Items/1]\nName=mozc\n[GroupOrder]\n0=d\n' > $T/config/fcitx5/profile
 	printf '[Wayland]\nInputMethod[$e]=/usr/share/applications/org.fcitx.Fcitx5.desktop\n' > $T/config/kwinrc
-	env HOME=$T/home INNER=1 T=$T TILE_HOME_CLIPS=$T/clips XDG_RUNTIME_DIR=$T/run XDG_DATA_HOME=$T/data XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache QT_IM_MODULE= \
+	env HOME=$T/home INNER=${1:-kwrite} T=$T TILE_HOME_CLIPS=$T/clips XDG_RUNTIME_DIR=$T/run XDG_DATA_HOME=$T/data XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache QT_IM_MODULE= \
 	KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 timeout 150 dbus-run-session -- kwin_wayland --virtual --width 1920 --height 1080 \
-	--no-lockscreen --socket wayland-typing --exit-with-session "env WAYLAND_DISPLAY=wayland-typing bash $R/tests/typing.sh" > $T/kwin.log 2>&1
+	--xwayland --no-lockscreen --socket wayland-typing --exit-with-session "env WAYLAND_DISPLAY=wayland-typing bash $R/tests/typing.sh" > $T/kwin.log 2>&1
 	cat $T/result; echo "logs: $T"
-	for p in $(pgrep -u "$(id -u)" 'fcitx5|mozc_server|kwrite|python3'); do   # Mozc's server outlives its session
+	for p in $(pgrep -u "$(id -u)" 'fcitx5|mozc_server|kwrite|python3|electron'); do   # Mozc's server outlives its session
 		tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$T/run" && kill $p; done 2>/dev/null
 	exit
 fi
 exec > $T/result 2>&1
 C="/usr/bin/python3 backend/clips.py"; V="/usr/bin/python3 tests/vinput.py"
-$C daemon 2>$T/clips.log & sleep 2
+# What shell.py does with "paste": Ctrl+V, with Shift in terminals.
+$C daemon 2>$T/clips.log | while read -r what shift; do sleep .05; [ "$what" = paste ] && if [ "$shift" = 1 ]; then $V key+29 key+42 key+47 key-47 key-42 key-29; else $V key+29 key+47 key-47 key-29; fi; done & sleep 2
 is(){ [ "$2" = "$3" ] && echo "ok   $1" || printf 'FAIL %s\n  got:  %q\n  want: %q\n' "$1" "$2" "$3"; }
 names(){ $C list | /usr/bin/python3 -c 'import json,sys; print("|".join(c["what"]+":"+c["name"][:12] for c in json.load(sys.stdin)["clips"]))'; }
 memo(){ sed -n "${1:-1}p" $T/home/memo.md; }
@@ -27,6 +29,7 @@ alt(){ $V key+56 key+$1 key-$1 key-56 wait:.8; }
 ctl(){ $V key+29 key+$1 key-$1 key-29 wait:.6; }
 save(){ ctl 31; }
 new(){ ctl 30; k 14; }              # select all, delete
+[ $INNER = electron ] && { . tests/typing_electron.sh; exit; }
 echo > $T/home/memo.md; kwrite $T/home/memo.md >/dev/null 2>&1 & sleep 5; $V move:900,500 click wait:.4; new
 
 # history
