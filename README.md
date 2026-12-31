@@ -87,6 +87,10 @@ Nothing is sent anywhere, except what you search for on the web or send to your 
 - **Suggestions while typing** (`Alt+1` to `3`): need fcitx5, gcc and pkgconf when `install.sh` runs
 - **Ask Hermes** from the search bar: needs the Hermes desktop app
 
+## Where it is going
+
+A computer that anyone can use without getting lost, and in the long run a desktop environment of its own: [the vision](docs/VISION.md).
+
 ## For developers
 
 The design notes are in Japanese: [docs/DESIGN.ja.md](docs/DESIGN.ja.md). Tests run in a private virtual KWin and do not touch your desktop:
