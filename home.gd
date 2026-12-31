@@ -78,7 +78,10 @@ func build_home() -> void:
 	var more := Item.new(m, "tile", L.t("すべてのアプリ"), "apps")
 	more.pressed.connect(m.go.bind("apps"))
 	add_tile(more)
-	for n in [[L.t("すべてのアプリ"), "apps", m.go.bind("apps")], [L.t("開いているアプリ"), "tasks", m.go.bind("tasks")], [L.t("インターネット"), "web", m.web], [L.t("ファイル"), "files", m.go.bind("files")], [L.t("ギャラリー"), "photo", m.go.bind("photos")], [L.t("クリップボード"), "clip", m.go.bind("clips")], [L.t("設定"), "settings", m.go.bind("settings")], [L.t("デスクトップ"), "desktop", func(): m.link.cmd("desktop")], [L.t("電源"), "power", m.power_menu]]:
+	var round := [[L.t("すべてのアプリ"), "apps", m.go.bind("apps")], [L.t("開いているアプリ"), "tasks", m.go.bind("tasks")], [L.t("インターネット"), "web", m.web], [L.t("ファイル"), "files", m.go.bind("files")], [L.t("ギャラリー"), "photo", m.go.bind("photos")], [L.t("クリップボード"), "clip", m.go.bind("clips")], [L.t("設定"), "settings", m.go.bind("settings")], [L.t("デスクトップ"), "desktop", func(): m.link.cmd("desktop")], [L.t("電源"), "power", m.power_menu]]
+	if m.own_session:
+		round = round.filter(func(n): return n[1] != "desktop")      # there is none behind this one
+	for n in round:
 		var i := Item.new(m, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])

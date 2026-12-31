@@ -27,7 +27,8 @@ E
 
 cat > $OUT/as_u.sh <<'E'
 # Helpers for what runs as the user, beside the session.
-export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus WAYLAND_DISPLAY=wayland-0
+export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus 
+export WAYLAND_DISPLAY=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p')
 cd ~/tile-home
 v(){ /usr/bin/python3 tests/vinput.py "$@"; }
 n(){ pgrep -u u -fc "$1"; }
@@ -49,14 +50,16 @@ gone(){ for i in $(seq 40); do docker exec $D systemctl is-active -q login-$1 ||
 
 echo "=== 1. Tile Home"; login tile-home 1; sleep 30
 u 'is "Tile Home instead of plasmashell" "$(shells)" "plasmashell 0 tile-home 1"
-is "it has the notifications" "$(server)" "Tile Home"; is "asks for passwords (polkit)" "$(own org.kde.polkit-kde-authentication-agent-1)" yes; is "no splash screen left" "$(n ksplashqml)" 0
+is "it has the notifications" "$(server)" "Tile Home"; is "asks for passwords (polkit)" "$(own org.kde.polkit-kde-authentication-agent-1)" yes; is "no splash screen left" "$(n ^/usr/bin/ksplashqml)" 0
 systemctl --user list-units --failed --plain --no-legend | sed "s/^/failed: /"; v shot:/out/1-home.png
-kwrite >/dev/null 2>&1 & sleep 6; v shot:/out/1-app.png
+kwrite >/dev/null 2>&1 & sleep 6; v shot:/out/1-app.png key+125 key-125 wait:1.5 shot:/out/1-now.png
 loginctl list-sessions --no-legend; loginctl lock-session $(loginctl list-sessions --no-legend | awk "\$3==\"u\"{print \$1; exit}"); sleep 4; is "locks" "$(busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver GetActive)" "b true"; v shot:/out/1-lock.png key+22 key-22 wait:.3 key+28 key-28 wait:4; is "unlocks" "$(busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver GetActive)" "b false"
 systemctl --user restart tile-home-shell.service; sleep 12; is "restarted on purpose: no plasmashell" "$(shells)" "plasmashell 0 tile-home 1"'
 echo "=== 2. Tile Home keeps falling"
 u 'for i in 1 2 3 4; do till 20 "[ \$(n ^/home/u/.local/share/tile-home/tile-home.bin) = 1 ]"; sleep 2; pkill -KILL -u u -f "^/home/u/.local/share/tile-home/tile-home.bin"; done; till 30 "[ \$(n ^/usr/bin/plasmashell) = 1 ]"; sleep 8
 is "Plasma takes over" "$(shells)" "plasmashell 1 tile-home 0"; is "with the notifications" "$(server)" Plasma; is "the app is still open" "$(n ^kwrite)" 1; v shot:/out/2-plasma.png; cat ~/.cache/tile-home/crashes.log'
+echo "=== 2b. asked for from the settings"; u 'busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown logout >/dev/null'; gone 1; sleep 3; login tile-home 1; sleep 28
+u 'v key+125 key+23 key-23 key-125 wait:1.6; for i in 1 2 3 4 5 6 7; do v key+108 key-108 wait:.4; done; v key+106 key-106 wait:.6 shot:/out/2b-settings.png; for i in $(seq 9); do v key+108 key-108 wait:.3; done; v shot:/out/2b-last.png key+28 key-28 wait:14 shot:/out/2b-plasma.png; is "Plasma instead" "$(shells)" "plasmashell 1 tile-home 0"'
 echo "=== 3. log out"; u 'busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown logout >/dev/null'; gone 1; sleep 3
 docker exec $D bash -c 'ls /run/user/1000/tile-home-session /run/user/1000/systemd/user/tile-home-shell.service 2>/dev/null | sed "s/^/FAIL left: /"'
 echo "=== 4. Plasma"; login plasma 2; sleep 30; u 'is "an ordinary Plasma" "$(shells)" "plasmashell 1 tile-home 0"; v shot:/out/4-plasma.png; busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown logout >/dev/null'; gone 2; sleep 3

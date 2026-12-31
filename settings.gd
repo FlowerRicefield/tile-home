@@ -187,8 +187,8 @@ func show_cat(i: int) -> void:
 				m.save()
 				m.link.cmd("super:%d" % int(m.cfg.superkey)))
 			var path := OS.get_environment("HOME") + "/.config/autostart/tile-home.desktop"
-			var a := add_row(L.t("ログインしたら自動で開く"), "toggle", FileAccess.file_exists(path))
-			a.pressed.connect(func():
+			var a := add_row(L.t("ログインしたら自動で開く"), "toggle", FileAccess.file_exists(path)) if not m.own_session else null
+			if a: a.pressed.connect(func():
 				if a.value:
 					DirAccess.remove_absolute(path)
 				else:
@@ -215,7 +215,7 @@ func show_cat(i: int) -> void:
 							return
 						OS.set_restart_on_exit(true, OS.get_cmdline_args())
 						m.get_tree().quit())))
-			var q := add_row(L.t("Tile Homeを終了する"), "link")
+			var q := add_row(L.t("Plasmaの画面に切り替える"), "link", "", L.t("次のログインでは、またTile Homeが開きます")) if m.own_session else add_row(L.t("Tile Homeを終了する"), "link")
 			q.pressed.connect(func(): m.get_tree().quit())
 		8:
 			add_row(L.t("調子を確かめる"), "link", "", L.t("部品がどれも動いているか調べて、止まっていれば直します")).pressed.connect(open_sub.bind(L.t("調子を確かめる"), show_health))

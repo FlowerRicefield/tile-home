@@ -44,6 +44,7 @@ var all_at := -10000          # Super pressed twice, ms
 var clicked_at := -10000      # last mouse press on Tile Home itself, ms
 var shift := false             # the last press was with Shift
 var banding := false           # files are being chosen with a rectangle
+var own_session := OS.get_environment("TILE_HOME_SESSION") != ""     # chosen on the login screen: no Plasma desktop behind (session/)
 var browser := ""              # desktop file of the default browser
 var closing := false
 var pad_dir := Vector2i.ZERO

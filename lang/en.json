@@ -451,5 +451,7 @@
 "モバイル通信: オン": "Mobile data: on",
 "モバイル通信: オフ": "Mobile data: off",
 "画面のキーボード: オン": "On-screen keyboard: on",
-"画面のキーボード: オフ": "On-screen keyboard: off"
+"画面のキーボード: オフ": "On-screen keyboard: off",
+"Plasmaの画面に切り替える": "Switch to the Plasma desktop",
+"次のログインでは、またTile Homeが開きます": "Tile Home opens again at the next login"
 }
