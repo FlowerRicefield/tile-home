@@ -353,7 +353,7 @@ func move_halo(dt: float) -> void:
 		var step := was.distance_to(halo_at)
 		var open: float = 0.0
 		if step > 0.01:
-			open = minf(main.shutter() / dt, minf(halo_from.distance_to(halo_at), 90.0) / step)
+			open = minf(main.stage.shutter() / dt, minf(halo_from.distance_to(halo_at), 90.0) / step)
 		draw_halo(halo_at + (was - halo_at) * open, halo_r + (was_r - halo_r) * open)
 	main.halo_last = {at = halo_at + Vector4(global_position.x, global_position.y, 0, 0), r = halo_r, grown = halo_grown, big = halo_big, page = main.page, overlay = main.overlay, time = Time.get_ticks_msec()}
 

@@ -154,7 +154,7 @@ func use(e: Dictionary) -> void:
 		elif back_to != "" and m.page == "clips" and m.windows.any(func(w): return w.id == back_to):
 			var id := back_to
 			m.switch_to(id)
-			m.cmd("paste:" + id)
+			m.link.cmd("paste:" + id)
 		else:
 			m.toast(L.t("コピーしました。貼りたいところで Ctrl+V を押してください")))
 
