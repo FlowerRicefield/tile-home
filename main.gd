@@ -576,6 +576,8 @@ func go(p: String) -> void:
 		close_overlay()
 	if stage.stage_tween:
 		stage.stage_tween.kill()
+	if page == "files" and p != "files":
+		lib.files.stop_looking()          # listed anew on coming back
 	if page == "clips" and p != "clips":
 		lib.clips.back_to = ""
 	page = p

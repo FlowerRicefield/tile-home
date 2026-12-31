@@ -40,6 +40,7 @@ import dbus
 import dbus.mainloop.glib
 import dbus.service
 
+import drives
 import notes
 import find
 import health
@@ -108,6 +109,9 @@ class Shell(dbus.service.Object):
             return
         if cmd.startswith("tell:"):        # a message while an app is in front
             shell.show(t="osd", icon="info", text=cmd[5:], value=-1, top=100, ms=3500, dark=dark())
+            return
+        if cmd.startswith("gather:"):      # look for what belongs in a pocket on other drives
+            far.look(cmd[7:])
             return
         if cmd == "status":
             state.ask()
@@ -915,6 +919,7 @@ def clips_answer():
     return clips.tell("ping")
 
 
+far = drives.Search(say)
 state = status.Status(say)
 state.start()
 keeper.start(int(os.environ.get("TILE_HOME_HEALTH", "20")))

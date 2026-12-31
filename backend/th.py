@@ -853,6 +853,9 @@ def main():
              "icons": {k: next(filter(None, map(resolve_icon, v)), "") for k, v in files.ICONS.items()}})
     elif c == "ls":
         out(files.listing(a[1]))
+    elif c == "drives":
+        import drives
+        drives.run(a[1])
     elif c == "photos":
         out(files.gallery())
     elif c == "scaled":

@@ -1,6 +1,7 @@
 class_name Library extends Node
 # The files page and the gallery ("photos" inside): tabs on top, big thumbnails below.
 const CHUNK := 60
+const NOTHING := "まだ空です。ファイルのメニューから「ポケットに入れる」を選んでください"
 
 var m                         # Main
 var photos := false
@@ -9,6 +10,7 @@ var tab_box: HBoxContainer
 var scroll: Glide
 var grid: GridContainer
 var empty: Label
+var places := []              # all of them, also those there was no room for
 var tabs := []                # [{name, path}] or [{name, album}]
 var tab := 0
 var tab_items: Array[Item] = []
@@ -16,6 +18,7 @@ var icons := {}
 var path := ""
 const POCKETS := "pocket:"    # the page with all of them; "pocket:<id>" is one (backend/files.py)
 var pocket := {}              # the open one
+var looking := false          # other drives are being searched for the open pocket
 var inside := {}              # a real folder opened from a pocket: {at, back}
 var entries := []             # everything on this page, in display order
 var all := []                 # everything the gallery knows
@@ -104,9 +107,21 @@ func enter() -> void:
 				show_dir(tabs[0].path))
 	else:
 		show_dir(path)
+		# A drive may have been connected or taken away.
+		m.api(["places"], func(d):
+			var now: Array = d.get("places", [])
+			if now.is_empty() or JSON.stringify(now) == JSON.stringify(places):
+				return
+			var at: String = tabs[tab].path if tab < tabs.size() else ""
+			tab = 0
+			for i in now.size():
+				if now[i].path == at:
+					tab = i
+			set_tabs(now))
 
 func set_tabs(list: Array) -> void:
 	tabs = list
+	places = list
 	m.clear(tab_box)
 	tab_items.clear()
 	var width := 0.0
@@ -150,6 +165,7 @@ func pick_tab(i: int) -> void:
 func show_dir(p: String) -> void:
 	ticket += 1
 	var n := ticket
+	stop_looking()
 	if inside.size() and p != inside.at and not p.begins_with(inside.at + "/"):
 		inside = {}
 	if in_pocket(p) and p != path:
@@ -170,7 +186,37 @@ func show_dir(p: String) -> void:
 		path = p
 		entries = d.get("entries", [])
 		order()
-		fill(L.t("このフォルダーは開けません") if d.has("error") else (L.t("まだ空です。ファイルのメニューから「ポケットに入れる」を選んでください") if in_pocket(p) else L.t("このフォルダーは空です"))))
+		looking = d.get("drives", false) and m.link.pipe != null
+		if looking:
+			m.link.cmd("gather:" + p)
+		fill(L.t("このフォルダーは開けません") if d.has("error") else ((L.t("ドライブの中をさがしています…") if looking else L.t(NOTHING)) if in_pocket(p) else L.t("このフォルダーは空です"))))
+
+func stop_looking() -> void:
+	if looking:
+		looking = false
+		m.link.cmd("gather:")
+
+func on_drive(e: Dictionary) -> void:
+	# Found on another drive. Added at the end: what is there already must not move under the pointer.
+	if not looking or e.pocket != path:
+		return
+	var have := {}
+	for x in entries:
+		have[x.id] = true
+	var new: Array = e.entries.filter(func(x): return not have.has(x.id))
+	var shown := grid.get_child_count() == entries.size()
+	var first := entries.is_empty()
+	entries.append_array(new)
+	if e.get("done", false):
+		looking = false
+		empty.text = L.t(NOTHING)
+	empty.visible = entries.is_empty()
+	if new.size() and shown:
+		add_chunk()
+	if new.size() and first and m.lib.get(m.page) == self and not m.overlay:
+		m.quiet = true
+		grid.get_child(0).grab_focus()
+	m.top.queue_redraw()
 
 func in_pocket(p: String) -> bool:
 	return p.begins_with(POCKETS) and p != POCKETS
@@ -347,12 +393,12 @@ func title() -> String:
 		return L.t("%d個を選択中") % marks.size()
 	if photos:
 		var w := []
-		for k in ["project", "tag", "album", "text"]:
+		for k in ["project", "tag", "more", "album", "text"]:
 			if want.has(k):
 				w.append(("#" if k == "tag" else "") + want[k])
 		return "  ›  ".join([L.t("ギャラリー")] + w)
 	if in_pocket(path):
-		return "  ›  ".join([L.t("ポケット"), pocket.get("name", "")])
+		return "  ›  ".join([L.t("ポケット"), pocket.get("name", "")]) + ("   " + L.t("ドライブの中をさがしています…") if looking and entries.size() else "")
 	if inside.size():
 		return "  ›  ".join([L.t("ポケット")] + Array(path.trim_prefix(inside.at.get_base_dir() + "/").split("/")).slice(-2))
 	if tab < tabs.size() and path != tabs[tab].path and path != POCKETS:
@@ -843,13 +889,18 @@ func call_files(args: Array, op: String, focus: String) -> void:
 		if not d.get("ok", false):
 			m.toast(d.get("error", L.t("うまくいきませんでした。もう一度試してください")), "error")
 			return
-		var t: String = {restore = L.t("元に戻しました"), relabel = L.t("元に戻しました"), trash = L.t("ごみ箱に入れました"), rename = L.t("名前を変えました"), mkdir = L.t("フォルダーを作りました"), copy = L.t("コピーしました"), move = L.t("移動しました"), zip = L.t("ZIPにまとめました"), convert = L.t("変換しました"), label = L.t("タグを保存しました"), put = L.t("ポケットに入れました"), take = L.t("ポケットから外しました。ファイルは元の場所にあります")}[op]
+		var t: String = {unmove = L.t("元に戻しました"), restore = L.t("元に戻しました"), relabel = L.t("元に戻しました"), trash = L.t("ごみ箱に入れました"), rename = L.t("名前を変えました"), mkdir = L.t("フォルダーを作りました"), copy = L.t("コピーしました"), move = L.t("移動しました"), zip = L.t("ZIPにまとめました"), convert = L.t("変換しました"), label = L.t("タグを保存しました"), put = L.t("ポケットに入れました"), take = L.t("ポケットから外しました。ファイルは元の場所にあります")}[op]
 		if int(d.get("count", 1)) > 1:
-			t = {restore = L.t("%d個を元に戻しました"), relabel = L.t("%d個を元に戻しました"), trash = L.t("%d個をごみ箱に入れました"), rename = L.t("%d個の名前を変えました"), mkdir = L.t("%d個のフォルダーを作りました"), copy = L.t("%d個をコピーしました"), move = L.t("%d個を移動しました"), zip = L.t("%d個をZIPにまとめました"), convert = L.t("%d個を変換しました"), label = L.t("%d個のタグを保存しました"), put = L.t("%d個をポケットに入れました"), take = L.t("%d個をポケットから外しました。ファイルは元の場所にあります")}[op] % d.count
+			t = {unmove = L.t("%d個を元に戻しました"), restore = L.t("%d個を元に戻しました"), relabel = L.t("%d個を元に戻しました"), trash = L.t("%d個をごみ箱に入れました"), rename = L.t("%d個の名前を変えました"), mkdir = L.t("%d個のフォルダーを作りました"), copy = L.t("%d個をコピーしました"), move = L.t("%d個を移動しました"), zip = L.t("%d個をZIPにまとめました"), convert = L.t("%d個を変換しました"), label = L.t("%d個のタグを保存しました"), put = L.t("%d個をポケットに入れました"), take = L.t("%d個をポケットから外しました。ファイルは元の場所にあります")}[op] % d.count
 		if int(d.get("failed", 0)) > 0:
 			t += L.t("（%d個はできませんでした）") % d.failed
+		var lost: bool = d.get("lost", 0) > 0
+		if lost:
+			t += L.t("。このドライブではタグなどが消えます")
 		var back := Callable()
 		var way: Array = d.get("undo", [])
+		if d.get("backs", []).size():
+			back = call_files.bind(["files", "unmove", JSON.stringify({backs = d.backs})], "unmove", "")
 		if way.size() and op == "trash":
 			back = call_files.bind(["files", "restore", JSON.stringify({pairs = way})], "restore", "")
 		elif way.size() and op in ["take", "put"]:
@@ -857,7 +908,7 @@ func call_files(args: Array, op: String, focus: String) -> void:
 		if op == "put" and guest.get("back", "") != "":
 			see_off(t)
 			return
-		m.toast(t, "note" if int(d.get("failed", 0)) > 0 else "done", back)
+		m.toast(t, "note" if lost or int(d.get("failed", 0)) > 0 else "done", back)
 		if op != "label":
 			marks.clear()
 		if m.overlay and m.lib.get(m.page) == self:

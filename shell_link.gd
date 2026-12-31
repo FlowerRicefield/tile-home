@@ -221,6 +221,8 @@ func on_shell(e: Dictionary) -> void:
 			m.home_key()
 		"found":
 			m.found(e)
+		"drive":
+			m.lib.files.on_drive(e)
 		"toast":
 			m.toast(e.text, "error")
 		"list":

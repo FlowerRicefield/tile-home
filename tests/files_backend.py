@@ -110,4 +110,39 @@ ok("twice: says so", not F.many("restore", {"pairs": r["undo"]})["ok"])
 lab(three, project="箱、別", add=["大事"]); before = F.labels(three); q = pk("q", "箱")
 r = F.many("take", {"id": q, "paths": [three]}); ok("taken out", F.labels(three) != before)
 F.many("relabel", {"was": r["undo"]}); ok("and put back as it was", F.labels(three) == before)
-import shutil; shutil.rmtree(T); print("FAILED", bad) if bad else print("all good"); sys.exit(bad)
+# --- other drives: a real second file system, and one that keeps no attributes (as FAT does)
+import errno, json, shutil
+import drives as V
+M = tempfile.mkdtemp(dir="/dev/shm"); F.MEDIA = M; os.makedirs(M + "/disk/仕事 1/深い"); os.makedirs(M + "/disk/Windows"); os.makedirs(M + "/fat")
+real_set = os.setxattr
+def no_fat(p, *a, **k):
+    if str(p).startswith(M + "/fat"): raise OSError(errno.ENOTSUP, "no")
+    return real_set(p, *a, **k)
+os.setxattr = no_fat
+def on(n, pro=None):
+    p = M + "/" + n; open(p, "w").write(n)
+    if pro: F.set_attr(p, F.PROJECT, pro)
+    return p
+d1 = on("disk/仕事 1/深い/図.png", "外"); on("disk/Windows/x.txt", "外"); on("disk/仕事 1/他.txt"); fat1 = on("fat/a.txt")
+o = pk("外", "外"); ids = lambda: [e["id"] for e in F.listing(o)["entries"]]
+def look():
+    import io, contextlib
+    b = io.StringIO(); nice, os.nice = os.nice, lambda n: 0
+    with contextlib.redirect_stdout(b): V.run(o)
+    os.nice = nice; r = [json.loads(x) for x in b.getvalue().splitlines()]
+    return [e["id"] for x in r for e in x["entries"]], r[-1].get("done")
+ok("the pocket says there are drives", F.listing(o)["drives"] and ids() == [])
+ok("found there, not among the system's", look() == ([d1], True))
+ok("and at once the next time", ids() == [d1])
+d2 = on("disk/新しい.txt"); ok("put in from a drive: there at once", F.many("put", {"id": o, "paths": [d2]})["ok"] and sorted(ids()) == sorted([d1, d2]))
+F.many("rename", {"pairs": [[d2, "別名.txt"]]}); d2 = M + "/disk/別名.txt"; ok("renamed", d2 in ids())
+F.many("take", {"id": o, "paths": [d1]}); ok("taken out", ids() == [d2])
+F.attributes([M + "/disk"], [["project", "外"]], []); ok("a folder that fits stands for its contents", d2 not in ids()); F.attributes([M + "/disk"], [], [["project", "外"]])
+r = F.many("put", {"id": o, "paths": [fat1]}); ok("FAT: says so: " + r.get("error", ""), not r["ok"] and "ホームにコピー" in r["error"])
+os.makedirs(T + "/送る/中"); s1 = at("送る/中/表.csv"); s2 = at("送る/何もない.txt"); F.set_attr(s1, F.PROJECT, "外"); F.set_attr(s1, F.TAGS, "大事")
+r = F.many("copy", {"paths": [T + "/送る"], "to": M + "/disk"}); ok("a copy on a drive keeps them", r["ok"] and r["lost"] == 0 and F.labels(M + "/disk/送る/中/表.csv") == {"projects": ["外"], "tags": ["大事"]})
+r = F.many("copy", {"paths": [T + "/送る"], "to": M + "/fat"}); ok("a copy on FAT: told, nothing to undo", r["ok"] and r["lost"] == 1 and r["backs"] == [] and F.labels(s1)["tags"] == ["大事"])
+r = F.many("move", {"paths": [T + "/送る"], "to": M + "/fat"}); ok("moved to FAT: told", r["ok"] and r["lost"] == 1 and not os.path.exists(s1))
+r = F.many("unmove", {"backs": r["backs"]}); ok("and back with all of them", r["ok"] and F.labels(s1) == {"projects": ["外"], "tags": ["大事"]} and os.path.exists(s2) and not os.path.exists(M + "/fat/送る (2)"))
+os.setxattr = real_set; shutil.rmtree(M); ok("drive gone: no trouble", ids() == [s1] and look() == ([], True))
+shutil.rmtree(T); print("FAILED", bad) if bad else print("all good"); sys.exit(bad)

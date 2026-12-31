@@ -429,5 +429,8 @@
 "例: 取引先: A社、状態: 確認待ち": "E.g. client: Acme, status: waiting",
 "「%s」は「取引先: A社」のような形で書いてください": "Write \"%s\" like this: client: Acme",
 "タグなどを変える": "Change tags",
-"開いています": "Open now"
+"開いています": "Open now",
+"ドライブの中をさがしています…": "Looking through the drives…",
+"。このドライブではタグなどが消えます": ". Tags cannot be kept on that drive",
+"このドライブのファイルはポケットに入れられません。ホームにコピーすると入れられます": "Files on this drive cannot go into a pocket. Copy them to your home folder first"
 }

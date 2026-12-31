@@ -15,6 +15,8 @@ import zipfile
 import lang
 
 HOME = os.environ.get("TILE_HOME_FILES") or os.path.expanduser("~")
+# Where other drives turn up. A test sandbox never looks at the real ones.
+MEDIA = os.environ.get("TILE_HOME_MEDIA") or (os.path.join(HOME, ".media") if os.environ.get("TILE_HOME_FILES") else os.path.join("/run/media", os.environ.get("USER", "")))
 THUMBS = os.path.join(os.path.expanduser("~"), ".cache", "tile-home", "thumbs")
 IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".avif", ".heic", ".tif", ".tiff", ".jxl"}
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".mpg", ".mpeg", ".wmv", ".flv"}
@@ -65,9 +67,8 @@ def places():
            (lang.t("画像"), user_dir("PICTURES", lang.t("画像"))), (lang.t("ビデオ"), user_dir("VIDEOS", lang.t("ビデオ"))),
            (lang.t("音楽"), user_dir("MUSIC", lang.t("音楽"))), (lang.t("デスクトップ"), user_dir("DESKTOP", lang.t("デスクトップ"))), (lang.t("ホーム"), HOME)]
     res.append((lang.t("ポケット"), POCKETS))
-    media = os.path.join("/run/media", os.environ.get("USER", ""))
-    if os.path.isdir(media):
-        res += [(n, os.path.join(media, n)) for n in sorted(os.listdir(media))]
+    if os.path.isdir(MEDIA):
+        res += [(n, os.path.join(MEDIA, n)) for n in sorted(os.listdir(MEDIA))]
     return [{"name": n, "path": p} for n, p in res if p == POCKETS or os.path.isdir(p)]
 
 
@@ -116,14 +117,14 @@ def known():
     try:
         with open(KNOWN) as f:
             d = json.load(f)
-        return {"tags": d["tags"], "projects": d["projects"], "more": d.get("more", []), "files": d.get("files", [])}
+        return {"tags": d["tags"], "projects": d["projects"], "more": d.get("more", []), "files": d.get("files", []), "far": d.get("far", [])}
     except FileNotFoundError:
         pass
     except (ValueError, KeyError, TypeError, AttributeError):
         os.replace(KNOWN, KNOWN + ".broken")       # only the lists to choose from; the tags are on the files
     except OSError:
         pass
-    return {"tags": [], "projects": [], "more": [], "files": []}
+    return {"tags": [], "projects": [], "more": [], "files": [], "far": []}
 
 
 def set_attr(path, name, value):
@@ -175,15 +176,18 @@ def remember(done, tags, projects, more=()):
     mine = [p for p in done if kind_of(p) in GROUPS and os.path.isfile(p) and labels(p)]
     was = set(done)
     k["files"] = (mine + [p for p in k["files"] if p not in was and os.path.isfile(p)])[:20000]
+    # On other drives, so that a pocket can show them at once and not only when the search gets there.
+    k["far"] = ([p for p in done if on_drive(p) and labels(p)] + [p for p in k["far"] if p not in was])[:5000]
     keep_known(k)
 
 
 def follow(old, new):
     """A tagged file (or a folder with some inside) has a new place."""
     k = known()
-    files = [new + p[len(old):] if p == old or p.startswith(old + os.sep) else p for p in k["files"]]
-    if files != k["files"]:
-        k["files"] = files
+    there = lambda ps: [new + p[len(old):] if p == old or p.startswith(old + os.sep) else p for p in ps]
+    files, far = there(k["files"]), there(k["far"])
+    if files != k["files"] or far != k["far"]:
+        k["files"], k["far"] = files, far
         keep_known(k)
 
 
@@ -257,26 +261,57 @@ def fits(have, p):
     return bool(have) and (all if p["all"] else any)(has(have, r) for r in p["rules"])
 
 
+SKIP = ("node_modules", "__pycache__")
+
+
 def gather(p):
+    return [x for x in search(p, HOME) if x]      # one may have gone just now
+
+
+def search(p, root, skip=()):
     """All that fits. What lies in a folder that fits comes along with it, instead of beside it."""
-    res, todo = [], [HOME]
+    todo = [root]
     while todo:
+        here = todo.pop()
         try:
-            it = os.scandir(todo.pop())
+            it = os.scandir(here)
         except OSError:
             continue
         with it:
             for e in it:
                 try:
-                    if e.name.startswith(".") or e.is_symlink():
+                    if e.name.startswith(".") or e.is_symlink() or (here == root and e.name in skip):
                         continue
-                    if fits(labels(e.path), p):
-                        res.append(entry(e))
-                    elif e.is_dir() and e.name not in ("node_modules", "__pycache__"):
+                    if marked(e.path) and fits(labels(e.path), p):
+                        yield entry(e)
+                    elif e.is_dir() and e.name not in SKIP:
                         todo.append(e.path)
                 except OSError:
                     continue
-    return [x for x in res if x]
+
+
+def marked(path):
+    """One question instead of three; nearly every file has nothing."""
+    return not {TAGS, PROJECT, MORE}.isdisjoint(os.listxattr(path))
+
+
+def on_drive(path):
+    return path.startswith(MEDIA + os.sep)
+
+
+def far(p):
+    """What is known to be on other drives, as long as it still fits."""
+    res = []
+    for x in known()["far"]:
+        up, inside_one = os.path.dirname(x), False
+        while on_drive(up) and not inside_one:
+            inside_one = fits(labels(up), p)
+            up = os.path.dirname(up)
+        if not inside_one and os.path.lexists(x) and fits(labels(x), p):
+            st = os.stat(x)
+            res.append({"id": x, "name": os.path.basename(x), "kind": "folder" if os.path.isdir(x) else kind_of(x),
+                        "size": st.st_size, "mtime": int(st.st_mtime), **labels(x)})
+    return res
 
 
 def attributes(paths, add, remove):
@@ -312,7 +347,12 @@ def pocket_put(ident, paths, rule=None):
     if not todo:
         return {"ok": True, "count": len(paths), "failed": 0}
     was = [kept(x) for x in todo]
-    r = attributes(todo, p["rules"] if p["all"] else [rule if rule in p["rules"] else p["rules"][0]], [])
+    try:
+        r = attributes(todo, p["rules"] if p["all"] else [rule if rule in p["rules"] else p["rules"][0]], [])
+    except OSError as e:
+        if e.errno != errno.ENOTSUP:
+            raise
+        return {"ok": False, "error": lang.t("このドライブのファイルはポケットに入れられません。ホームにコピーすると入れられます")}
     return {**r, "count": len(paths) - r["failed"], "undo": was}
 
 
@@ -513,20 +553,24 @@ def many(op, a):
             return fetch.fetch(a["urls"])
         if op == "restore":
             return restore(a["pairs"])
+        if op == "unmove":
+            return unmove(a["backs"])
         if op == "relabel":
             return relabel(a["was"])
         # trash, copy, move: one after the other; the first problem is reported
-        done, error, path, undo = 0, "", "", []
+        done, error, path, undo, lost, backs = 0, "", "", [], 0, []
         for p in a["paths"]:
             r = operate(op, p, *([a["to"]] if "to" in a else []))
             if r["ok"]:
                 done += 1
                 path = path or r.get("path", "")
                 undo += [r["undo"]] if r.get("undo") else []
+                lost += r.get("lost", 0)
+                backs += [r["back"]] if "back" in r else []
             else:
                 error = error or r.get("error", "")
         return {"ok": done > 0, "count": done, "failed": len(a["paths"]) - done, "path": path, "error": error,
-                "undo": undo if len(undo) == done else []}
+                "undo": undo if len(undo) == done else [], "lost": lost, "backs": backs}
     except OSError as e:
         return {"ok": False, "error": why(e)}
 
@@ -554,8 +598,9 @@ def listing(path):
             res = [pocket_entry(p) for p in pockets()]
         elif path.startswith(POCKETS):
             p = pocket_of(path)
-            extra = {"pocket": pocket_entry(p)}
-            res = gather(p)
+            import drives
+            extra = {"pocket": pocket_entry(p), "drives": bool(drives.searchable())}
+            res = gather(p) + far(p)
         else:
             with os.scandir(path) as it:
                 res = [x for x in (entry(e) for e in it if not e.name.startswith(".")) if x]
@@ -761,6 +806,24 @@ def relabel(was):
     return {"ok": bool(done), "count": len(done), "failed": len(was) - len(done)}
 
 
+def unmove(backs):
+    """Moved to where attributes cannot be kept: back to its place, with them. [[where it is, where it was, kept() of each]]"""
+    done, error, path = 0, None, ""
+    for now, was, marks in backs:
+        try:
+            dst = free_name(os.path.dirname(was), os.path.basename(was)) if os.path.lexists(was) else was
+            shutil.move(now, dst)
+            follow(now, dst)
+            relabel([[dst + h[0][len(was):], *h[1:]] for h in marks])
+            done += 1
+            path = path or dst
+        except (OSError, shutil.Error) as e:
+            error = error or e
+    if not done and error:
+        raise error if isinstance(error, OSError) else OSError(errno.EIO, str(error))
+    return {"ok": True, "count": done, "failed": len(backs) - done, "path": path}
+
+
 def operate(op, *a):
     """Nothing here ever overwrites or permanently deletes a file."""
     try:
@@ -794,6 +857,10 @@ def operate(op, *a):
             if op == "move" and os.path.dirname(real) == os.path.realpath(folder):
                 return {"ok": True, "path": src}
             dst = free_name(folder, os.path.basename(src))
+            # Some drives (FAT) keep no attributes, and say nothing when they get lost.
+            had = []
+            if os.stat(src).st_dev != os.stat(folder).st_dev:
+                had = [kept(q) for q in [src, *(inside(src) if os.path.isdir(src) and not os.path.islink(src) else [])] if labels(q)]
             if op == "move":
                 shutil.move(src, dst)
                 follow(src, dst)
@@ -801,7 +868,8 @@ def operate(op, *a):
                 shutil.copytree(src, dst, symlinks=True)
             else:
                 shutil.copy2(src, dst, follow_symlinks=False)
-            return {"ok": True, "path": dst}
+            lost = [h for h in had if kept(dst + h[0][len(src):])[1:] != h[1:]]
+            return {"ok": True, "path": dst, "lost": len(lost), **({"back": [dst, src, lost]} if lost and op == "move" else {})}
     except (OSError, shutil.Error) as e:
         return {"ok": False, "error": why(e)}
     return {"ok": False, "error": "?"}
