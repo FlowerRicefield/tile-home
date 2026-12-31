@@ -51,6 +51,7 @@ install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js back
 mkdir -p "$D/lang" && install -m644 lang/en.json "$D/lang/"
 mkdir -p "$D/look" && install -m644 look/look.json "$D/look/"
 install -m755 bin/tile-home "$HOME/.local/bin/tile-home"
+install -m644 session/session.sh "$D/session.sh"        # used once register.sh has offered it on the login screen
 cat > "$A/tile-home.desktop" <<EOF
 [Desktop Entry]
 Type=Application
