@@ -8,7 +8,26 @@
 - 土台（KWin）に依存するウィンドウ操作: `backend/wm.py`
 - インストール/更新: `./install.sh`　削除: `./uninstall.sh`
 - 設定: `~/.config/tile-home/config.json`
-- 自己テスト: `TILE_HOME_SHOT=/出力先 tile-home`（起動中のものは先に終了）
+- 自己テスト: `TILE_HOME_SHOT=/出力先 godot --path .`（`selftest.gd`。配布する版には入らない）
+
+## ファイルの分け方
+
+| ファイル | 受け持ち |
+|---|---|
+| `main.gd` | 起動、入力、ページの切り替え、すべてのアプリ、開いているアプリ、お知らせとメニュー、上下のバー |
+| `home.gd` | ホームのタイルとピン留め |
+| `stage.gd` | アプリの表示、2画面、下のバー |
+| `settings.gd` | 設定 |
+| `shell_link.gd` | `shell.py` とのやりとりと見張り |
+| `library.gd` / `clips.gd` / `forms.gd` | ファイルとギャラリー / クリップボード / 入力画面 |
+
+- 分けたものは `main.gd` が1つずつ持ち（`home`、`stage`、`settings`、`link`）、中からは `m` で `main.gd` を見る。その中で `m` という名前の変数を作らない。
+- Godotは、別のファイルにない名前を呼んでも実行するまで気づかない。変えたら `python3 tests/members.py`。
+
+## 音量・ネットワーク・ウィンドウの知らせ
+
+- `backend/status.py` が、変わったときだけ `status` を送る。音量は `pactl subscribe`、ネットワークはNetworkManagerの合図、ウィンドウは `shell.js` の `list`。決まった間隔で聞きに行かない。
+- `shell.py` がいない間だけ、画面が5秒おきに `th.py status` で調べる。確認は `bash tests/sandbox.sh tests/status.sh`。
 
 ## アプリの一体表示
 
@@ -19,8 +38,8 @@
 
 ## 2つ並べる表示
 
-- 下部バーの「2つ並べる」で相手を選ぶ。マウスを乗せた側が選択され、`Super+Space`で拡大 / 元に戻す（1画面では最大化 / 戻す）。
-- `backend/keys.js`: `Super+Space`、`Alt+W`（ホームに戻る）、`Alt+Q`（使っているアプリを終了）。ゲーム中とKDEのデスクトップでは外す。
+- 下部バーの「2つ並べる」で相手を選ぶ。マウスを乗せた側が選択され、`Super+Space`で拡大 / 元に戻す（1画面では最大化 / 元に戻す）。
+- `backend/keys.js`: `Super+Space`、`Alt+W`（ホームにもどる）、`Alt+Q`（使っているアプリを閉じる）。ゲーム中とKDEのデスクトップでは外す。
 - Alt+Tabの途中で`Q`を押すと、選んでいるアプリを終了して選び続けられる（`tabbox/`）。
 - `effect/`: 拡大縮小のアニメーション（KWinエフェクト）。Tile Homeの起動中だけ読み込む。
 - Ctrlを押しながら開く（クリック / Enter / バーのアイコン）と、直前に使っていたアプリの右に並ぶ。
@@ -50,7 +69,7 @@
 
 ## アプリの出入りの動き
 
-- `effect/` のKWinエフェクトがアプリの画面を動かし、`main.gd` のカード (`fly`) と同じ曲線・同じ時間 (`FLY`) で重ねる。
+- `effect/` のKWinエフェクトがアプリの画面を動かし、`stage.gd` のカード (`fly`) と同じ曲線・同じ時間 (`FLY`) で重ねる。
 - 位置はTile Homeのウィンドウ名で渡す: `Tile Home >x,y,w,h,ms`（開くとき: カードの今の位置と残り時間）、`Tile Home <…`（戻り先のタイル）。値は画面に対する割合。
 - 動きのぼかし: `effect/contents/shaders/motion*.frag`（アプリの画面）、`motion.gdshader`（カード）、`row.gdshader`（タイルの列）、`glide.gdshader`（縦スクロール。`glide.gd` が毎コマの速さから長さを決める）。ぼけの長さ = 速さ × シャッターの時間。時間はウィンドウ名の最後の値（ミリ秒）で渡す（設定 → 見た目、`blur`）。幅をドラッグしている間はかけない。
 - 新しいアプリは、枠の大きさで描き直すまで（最長0.6秒）見せない。
@@ -81,7 +100,7 @@
 ## 壊れないために
 
 - `bin/tile-home` が画面（Godot）を見張る。落ちたら開き直し、1分以内に4回続いたらあきらめてSuperキーをKDEに返す。終了コード75は「開き直して」（言語の切り替え）。KWinごと落ちたときは、KWinが戻るのを20秒まで待つ。
-- 画面と `shell.py` は互いの返事を確かめる。`shell.py` が30秒答えなければ画面が終わらせ、次を起動する（`watch_shell`）。画面が答えないときは、使う人がSuperを押してから6秒待って終わらせる（`ask_ui`）。画面が隠れているだけのときに誤って落とさないため、押されるまで何もしない。
+- 画面と `shell.py` は互いの返事を確かめる。`shell.py` が30秒答えなければ画面が終わらせ、次を起動する（`shell_link.gd` の `watch_shell`）。画面が答えないときは、使う人がSuperを押してから6秒待って終わらせる（`ask_ui`）。画面が隠れているだけのときに誤って落とさないため、押されるまで何もしない。
 - 部品は `backend/health.py` が10秒おきに見て、止まったものだけ起動し直す。黙って直し、4回目でも直らないときだけ知らせる。記録は `~/.cache/tile-home/mended`、`shell.log`、`crashes.log`。
 - `shell.js` は変化のたびに今の並びと各ウィンドウの元の見た目を書き出し（`remember`）、起動し直すときは続きから始める（`comeBack`）。これがないと、部品を直すたびにホームへ戻され、終了後にアプリの枠も戻らない。別のKWinで書いたものは使わない。
 - 設定は横に書いてから入れ替える。読めない設定は `.broken` に残し、最後に正しく起動したときの控え `.bak` を使う。クリップボードの履歴も同じ。
@@ -171,7 +190,7 @@
 
 ## 裏方（shell.py）が落ちたとき
 
-- Superキーとコントローラーは `shell.py` が受け持つ。落ちると `main.gd` の `shell_ended` が0.5秒後に起動し直す（1分に5回まで）。エラーは `~/.cache/tile-home/shell.log`。確認は `bash tests/recover.sh`。
+- Superキーとコントローラーは `shell.py` が受け持つ。落ちると `shell_link.gd` の `shell_ended` が0.5秒後に起動し直す（1分に5回まで）。エラーは `~/.cache/tile-home/shell.log`。確認は `bash tests/recover.sh`。
 - 一時的なDBus接続は必ず `mainloop=dbus.mainloop.NULL_MAIN_LOOP` で作る。メインループにつないだまま閉じると、libdbus がプロセスごと終了させる（終了コード1）。
 - Tile Homeから開いたアプリは同じ systemd サービスに入る。`KillMode=process`（`install.sh` が設定）がないと、再起動で全部閉じる。
 
@@ -190,7 +209,7 @@
 ## Alt+Tabとファイル画面
 
 - ファイルとギャラリーは、開いている間（Esc / もどるで抜けるまで。Superでホームへ行っても残る）Alt+Tabに出る。最後に見たほう1つだけ。
-- 中身はTile Homeのウィンドウなので、`shell.js` の `inside` があるときだけ `skipSwitcher` を外す。名前はタイトルの `#` の後ろ（`main.gd` の `caption`）。下のバーを押しただけのときと区別するため、`chosen` を受けた `main.gd` が直前のクリックを見て決める。確認は `tests/alttab.sh`。
+- 中身はTile Homeのウィンドウなので、`shell.js` の `inside` があるときだけ `skipSwitcher` を外す。名前はタイトルの `#` の後ろ（`stage.gd` の `caption`）。下のバーを押しただけのときと区別するため、`chosen` を受けた `shell_link.gd` が直前のクリックを見て決める。確認は `tests/alttab.sh`。
 
 ## アプリの一覧
 

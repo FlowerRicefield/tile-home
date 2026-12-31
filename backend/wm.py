@@ -41,11 +41,11 @@ def _on_window(wid, js):
     return _script(f'const w = workspace.windowList().find(w => String(w.internalId) === "{wid}"); if (w) {{ {js} }}')
 
 
-def list_windows():
+def list_windows(bus=None):
     """[{id, title, cls, minimized}] of normal application windows."""
     try:
         import dbus
-        bus = dbus.SessionBus()
+        bus = bus or dbus.SessionBus()
         runner = dbus.Interface(bus.get_object("org.kde.KWin", "/WindowsRunner"), "org.kde.krunner1")
         kwin = dbus.Interface(bus.get_object("org.kde.KWin", "/KWin"), "org.kde.KWin")
         ids = []

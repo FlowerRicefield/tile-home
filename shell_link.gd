@@ -98,6 +98,15 @@ func on_shell(e: Dictionary) -> void:
 				m.settings.health_cb.call(e)
 		"apps":
 			m.reload_apps()
+		"status":
+			e.erase("ev")
+			var was = m.stat.get("muted")
+			m.stat.merge(e, true)
+			if e.has("windows"):
+				m.set_windows(e.windows)
+			m.top.queue_redraw()
+			if m.page == "stage" and was != m.stat.get("muted"):
+				m.stage.fill_dock()          # only then: an app name in the bar may be being dragged
 		"all":
 			# Super twice: all apps, wherever that was.
 			m.all_at = Time.get_ticks_msec()

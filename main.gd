@@ -160,7 +160,10 @@ func _ready() -> void:
 	var t := Timer.new()
 	t.wait_time = 5
 	t.timeout.connect(func():
-		poll()
+		if not link.pipe:
+			poll()
+		if active:
+			top.queue_redraw()          # the clock
 		link.watch_shell()
 		if page == "stage" and stage.dock:
 			stage.dock.queue_redraw())
@@ -204,7 +207,9 @@ func api_done(t: Thread, cb: Callable, d: Dictionary) -> void:
 		cb.call(d)
 
 func poll() -> void:
-	if active and not polling:       # one that takes long must not pile up
+	if link.pipe:
+		link.cmd("status")            # answered by a "status" event, which also comes whenever something changes
+	elif active and not polling:     # without shell.py: one that takes long must not pile up
 		polling = true
 		api(["status"], func(d):
 			polling = false
@@ -687,7 +692,10 @@ func app_for(cls: String) -> Dictionary:
 	return {}
 
 func refresh_windows() -> void:
-	api(["windows"], func(d): set_windows(d.get("windows", [])))
+	if link.pipe:
+		link.cmd("status")
+	else:
+		api(["windows"], func(d): set_windows(d.get("windows", [])))
 
 func set_windows(list: Array) -> void:
 	var changed := JSON.stringify(list) != JSON.stringify(windows.map(func(w): return w.raw))
@@ -892,10 +900,6 @@ func turn_tab(d: int) -> void:
 	if grid.get_child_count():
 		grid.get_child(0).grab_focus()
 
-# --- display details
-
-const ROT := {none = "標準", right = "右に回転", inverted = "上下逆", left = "左に回転"}
-
 # ------------------------------------------------------------ actions
 
 func web() -> void:
@@ -937,8 +941,6 @@ func launch(a: Dictionary, again := false, url := "") -> void:
 	if n == stage.stage_n and stage.stage_id == "" and page == "stage":
 		stage.leave_stage()
 
-# ------------------------------------------------------------ stage: apps inside Tile Home
-
 func home_key() -> void:
 	# Super, or the home button of a pad, while Tile Home is in front: home, and from there back to
 	# what was used last. Pressed twice: all apps (shell.py).
@@ -968,8 +970,6 @@ func idle_rate() -> void:
 	await get_tree().create_timer(0.5).timeout
 	if n == idle_n and not active and not stage.dividing:
 		OS.low_processor_usage_mode_sleep_usec = 30000 if page == "stage" and not stage.stage_full else 100000
-
-# --- two apps side by side
 
 func open_file(e: Dictionary) -> void:
 	var from := page
@@ -1445,6 +1445,3 @@ func sound(n: String) -> void:
 		link.cmd("buzz:" + (("push" if pad_push else "move") + pad_side if n == "move" else n))
 	if cfg.sounds and active:
 		players[n].play()
-
-# ------------------------------------------------------------ self test
-

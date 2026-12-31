@@ -8,6 +8,7 @@ const KEYS := [["Super", "ホーム（ホームではさっきのアプリにも
 	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + V", "クリップボード（選ぶとその場に貼り付け）"], ["Alt + 1〜3", "入力中に出た候補を貼り付け"], ["Super + I", "設定"], ["Super + S", "クイック設定"], 
 	["Super + Space", "拡大 / 元に戻す"], ["Super + W", "2つ並べる / 1つに戻す"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 元に戻す"], ["Super + ↓", "小さくする / ホーム"],
 	["Alt + W", "ホームにもどる"], ["Alt + Q", "使っているアプリを閉じる"], ["Alt + Tab", "アプリの切り替え（そのままQで閉じる）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
+const ROT := {none = "標準", right = "右に回転", inverted = "上下逆", left = "左に回転"}
 var health_cb := Callable()
 var health_n := 0
 var cats: Array[Item] = []
@@ -309,8 +310,8 @@ func display_rows() -> void:
 			for x in steps:
 				sc.append(["%d%%" % x, x / 100.0, x == pct])
 			var ro := []
-			for k in m.ROT:
-				ro.append([L.t(m.ROT[k]), k, k == o.rotation])
+			for k in ROT:
+				ro.append([L.t(ROT[k]), k, k == o.rotation])
 			choice(L.t("解像度"), o.name, "mode", res)
 			choice(L.t("画面のなめらかさ"), o.name, "mode", hz)
 			choice(L.t("文字やボタンの大きさ"), o.name, "scale", sc)

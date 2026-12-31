@@ -46,6 +46,7 @@ import health
 import lang
 import look
 import pad
+import status
 import supers
 import ring
 import th
@@ -104,6 +105,9 @@ class Shell(dbus.service.Object):
             return
         if cmd == "look":
             repaint()
+            return
+        if cmd == "status":
+            state.ask()
             return
         if cmd == "health":
             threading.Thread(target=lambda: say(json.dumps({"ev": "health", **keeper.report()}, ensure_ascii=False)), daemon=True).start()
@@ -908,6 +912,8 @@ def clips_answer():
     return clips.tell("ping")
 
 
+state = status.Status(say)
+state.start()
 keeper.start(int(os.environ.get("TILE_HOME_HEALTH", "20")))
 after(4000, lambda _: 0 if finder else finder_start() or 0)     # ready before it is first asked for
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))
