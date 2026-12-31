@@ -50,7 +50,7 @@ KWin.TabBoxSwitcher {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 26 * win.k
             visible: list.count > 0
-            text: win.ja ? "Q  アプリを終了" : "Q  Close app"
+            text: win.ja ? "Q  アプリを閉じる" : "Q  Close app"
             color: look.sub
             font.family: "LINE Seed JP"
             font.pixelSize: 20 * win.k

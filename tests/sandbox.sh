@@ -21,8 +21,14 @@ exec > $T/result 2>&1
 export WAYLAND_DISPLAY=wayland-sandbox; unset DISPLAY
 v(){ /usr/bin/python3 $R/tests/vinput.py "$@"; }
 s(){ v shot:$T/$1.png; }
+is(){ [ "$2" = "$3" ] && echo "ok   $1" || echo "FAIL $1: $2, not $3"; }
+# Click an entry of a menu: how many it has, which one from 0, and how long to wait. Up to 6 stand in one column.
+dlg(){ if [ $1 -le 6 ]; then v move:960,$(( (1080 - 150 - $1 * 104) / 2 + 162 + $2 * 104 )) wait:.2 click wait:${3:-1}
+	else v move:$((695 + $2 % 2 * 530)),$(( (1080 - 150 - ($1 + 1) / 2 * 104) / 2 + 162 + $2 / 2 * 104 )) wait:.2 click wait:${3:-1}; fi; }
+REAL=$(cat ~/.config/user-dirs.dirs 2>/dev/null | md5sum)
 type prepare >/dev/null 2>&1; [ -f "${INNER%.sh}.prepare.sh" ] && . "${INNER%.sh}.prepare.sh"
 [ -n "$WELCOME" ] || { mkdir -p $H/.config/tile-home; [ -f $H/.config/tile-home/config.json ] || echo "{}" > $H/.config/tile-home/config.json; }   # not the first start
+[ "$(cat ~/.config/user-dirs.dirs 2>/dev/null | md5sum)" = "$REAL" ] || { echo "FAIL the preparation wrote into the real home"; exit 1; }
 TILE_HOME_LOG=1 ${GODOT:-$HOME/.local/bin/godot} --path . --rendering-driver opengl3 > $T/app.log 2>&1 & G=$!
 sleep 9
 . $INNER

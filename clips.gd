@@ -146,11 +146,11 @@ func share_current() -> void:
 
 func use(e: Dictionary) -> void:
 	if e.get("gone", false):
-		m.toast(L.t("元のファイルが見つかりません"))
+		m.toast(L.t("元のファイルが見つかりません"), "error")
 		return
 	m.api(["clips", "copy", JSON.stringify({id = e.id})], func(d):
 		if not d.get("ok", false):
-			m.toast(L.t("コピーできませんでした"))
+			m.toast(L.t("コピーできませんでした。もう一度試してください"), "error")
 		elif back_to != "" and m.page == "clips" and m.windows.any(func(w): return w.id == back_to):
 			var id := back_to
 			m.switch_to(id)
@@ -171,7 +171,7 @@ func page_menu() -> void:
 func page_buttons() -> Array:
 	return [[L.t("入力中の候補を止める") if suggest else L.t("入力中の候補を出す"), func(): change("set", {name = "suggest", on = not suggest}, L.t("入力中の候補を止めました") if suggest else L.t("入力中の候補を出します")), false],
 		[L.t("履歴を残すのを止める") if history else L.t("履歴を残すのを再開する"), func(): change("set", {name = "history", on = not history}, L.t("履歴を止めました") if history else L.t("履歴を残します")), false],
-		[L.t("履歴を全部消す"), func(): m.dialog(L.t("履歴を全部消しますか？（テンプレートは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("全部消す"), func(): change("clear", {}, L.t("履歴を消しました")), true]]), true],
+		[L.t("履歴を全部消す"), func(): m.dialog(L.t("履歴を全部消します（テンプレートは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("全部消す"), func(): change("clear", {}, L.t("履歴を消しました")), true]]), true],
 		[L.t("閉じる"), Callable(), false]]
 
 func change(op: String, a: Dictionary, done: String) -> void:
@@ -181,7 +181,7 @@ func change(op: String, a: Dictionary, done: String) -> void:
 			m.toast(done)
 			load_all()
 		else:
-			m.toast(d.get("error", L.t("うまくいきませんでした"))))
+			m.toast(d.get("error", L.t("うまくいきませんでした。もう一度試してください")), "error"))
 
 func search() -> void:
 	m.ask(L.t("さがす"), words, func(t):

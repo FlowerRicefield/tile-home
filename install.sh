@@ -40,14 +40,14 @@ have kdeconnect-cli || nice="$nice kdeconnect"
 have spectacle || nice="$nice spectacle"
 have pdftoppm || nice="$nice poppler"
 
-D="$HOME/.local/share/tile-home"; A="$HOME/.local/share/applications"
+D="$HOME/.local/share/tile-home"; rm -f "$D/tray.qml"; A="$HOME/.local/share/applications"
 mkdir -p build "$D" "$A" "$HOME/.local/bin"
 "$G" --headless --path . --import
 "$G" --headless --path . --export-pack Linux build/tile-home.pck
 test -s build/tile-home.pck
 install -m644 build/tile-home.pck "$D/tile-home.pck.new" && mv "$D/tile-home.pck.new" "$D/tile-home.pck"
 ln -sfn "$(readlink -f "$G")" "$D/tile-home.bin"
-install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/find.py backend/find.qml backend/lang.py backend/health.py backend/look.py backend/tray.py backend/tray.qml backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/clips.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
+install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/find.py backend/find.qml backend/lang.py backend/health.py backend/look.py backend/tray.py backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/clips.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
 mkdir -p "$D/lang" && install -m644 lang/en.json "$D/lang/"
 mkdir -p "$D/look" && install -m644 look/look.json "$D/look/"
 install -m755 bin/tile-home "$HOME/.local/bin/tile-home"

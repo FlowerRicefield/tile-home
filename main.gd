@@ -1,26 +1,23 @@
 extends Control
 # Tile Home: a console-style home screen for the Linux desktop.
 
-const HALO_PULL := 22.0     # how eagerly the frame follows the selection
 const BALL := 15.0          # radius of the frame as a ball in flight
-const BALL_PULL := 21.0
 const ROLL_SHRINK := 0.03   # seconds to become a ball, in the step by step style
 const ROLL_TIME := 0.06     # seconds to cross over
-const FRAMES := [["steps", "その場で縮んで、転がって、弾ける"], ["ball", "縮みながら飛んで、弾ける"], ["slide", "枠のまま滑る"]]
 const FLY := 0.32            # seconds a tile takes to become an app, and back
 const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
 const DEFAULT_PINS := ["com.valvesoftware.Steam.desktop", "steam.desktop", "com.discordapp.Discord.desktop", "discord.desktop", "org.kde.dolphin.desktop", "org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.kcalc.desktop", "org.gnome.Calculator.desktop"]
-const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
-const KEYS := [["Super", "ホーム（ホームではさっきのアプリに戻る）"], ["Super を2回", "すべてのアプリ"], ["Super + F", "アプリ・ファイル・ウェブをさがす、Hermesに聞く"], ["Super + Tab", "開いているアプリ"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
-	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + V", "クリップボード（選ぶとその場に貼り付け）"], ["Alt + 1〜3", "入力中に出た候補を貼り付け"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
-	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
-	["Alt + W", "ホームに戻る"], ["Alt + Q", "使っているアプリを終了"], ["Alt + Tab", "アプリの切り替え（そのままQで終了）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
+const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["見た目", "look"], ["コントローラー", "gamepad"], ["キーボード", "keyboard"], ["Tile Home", "home"], ["本体の情報", "info"]]
+const KEYS := [["Super", "ホーム（ホームではさっきのアプリにもどる）"], ["Super を2回", "すべてのアプリ"], ["Super + F", "アプリ・ファイル・ウェブをさがす、Hermesに聞く"], ["Super + Tab", "開いているアプリ"], ["Super + 1〜9", "その番目のタイルを開く"], 
+	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + V", "クリップボード（選ぶとその場に貼り付け）"], ["Alt + 1〜3", "入力中に出た候補を貼り付け"], ["Super + I", "設定"], ["Super + S", "クイック設定"], 
+	["Super + Space", "拡大 / 元に戻す"], ["Super + W", "2つ並べる / 1つに戻す"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 元に戻す"], ["Super + ↓", "小さくする / ホーム"],
+	["Alt + W", "ホームにもどる"], ["Alt + Q", "使っているアプリを閉じる"], ["Alt + Tab", "アプリの切り替え（そのままQで閉じる）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
 const TILE := 360.0
 const MARGIN := 120.0
 
 var col := {}                 # Look.colors
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", theme = "standard", accent = "blue", warn = "red", lang = "", phone = "", phones = 0, pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, theme = "standard", accent = "blue", lang = "", phone = "", phones = 0, pins = []}
 var cfg_path := ""
 var first_run := false
 var polling := false
@@ -121,7 +118,6 @@ var model: Model              # draws the thumbnails of 3D files
 var came_from := ""          # page to return to when a file's app is closed
 var toast_box: Control
 var quick_hit := Rect2()
-var tray_hit := Rect2()
 var find_hit := Rect2()
 var hint_hits := []
 var subs := []                # open detail pages: [title, builder]
@@ -297,7 +293,7 @@ func save() -> void:
 		ok = ok and f.get_error() == OK
 		f.close()
 	if not ok or DirAccess.rename_absolute(cfg_path + ".new", cfg_path) != OK:
-		toast(L.t("設定を保存できませんでした。空き容量を確かめてください"))
+		toast(L.t("設定を保存できませんでした。空き容量を確かめてください"), "error")
 
 func reset_pins() -> void:
 	cfg.pins = []
@@ -358,6 +354,7 @@ func _input(e: InputEvent) -> void:
 			no: back()
 			JOY_BUTTON_START when lib.has(page) and page != "clips": peek()
 			JOY_BUTTON_X, JOY_BUTTON_START: options()
+			JOY_BUTTON_Y when undo.is_valid(): take_back()
 			JOY_BUTTON_Y: sort_files()
 			JOY_BUTTON_RIGHT_STICK: share()
 			JOY_BUTTON_LEFT_SHOULDER: switch_tab(-1)
@@ -374,6 +371,8 @@ func _input(e: InputEvent) -> void:
 			KEY_HOME: go("home")
 			KEY_S when e.get_modifiers_mask() == 0: sort_files()
 			KEY_SPACE when page in ["files", "photos"] and can_peek(): peek()
+			KEY_Z when e.ctrl_pressed and undo.is_valid(): take_back()
+			KEY_N when page == "files" and e.ctrl_pressed and e.shift_pressed and not overlay: lib.files.new_folder()
 			KEY_V when page == "files" and e.ctrl_pressed and not overlay: lib.files.paste_outside()
 			KEY_C when page in ["files", "photos"] and e.ctrl_pressed and not overlay: lib[page].copy_current()
 			KEY_R when e.get_modifiers_mask() == 0: share()
@@ -439,8 +438,6 @@ func sort_files() -> void:
 func hint_at(p: Vector2) -> Callable:
 	if top.visible and quick_hit.has_point(p):
 		return cmd.bind("quick")
-	if top.visible and tray_hit.has_point(p):
-		return cmd.bind("tray")
 	if top.visible and find_hit.has_point(p):
 		return cmd.bind("find")
 	if not hints.visible:
@@ -938,10 +935,10 @@ func behind_open(b: Dictionary) -> void:
 	if by_id.has(b.appid):
 		launch(by_id[b.appid])
 	else:
-		cmd("tray")
+		toast(L.t("画面を出せないアプリです"), "note")
 
 func behind_stop(b: Dictionary) -> void:
-	dialog(L.t("「%s」を終了しますか？") % b.name, [[L.t("やめる"), Callable(), false], [L.t("終了する"), func():
+	dialog(L.t("「%s」を終了します") % b.name, [[L.t("やめる"), Callable(), false], [L.t("終了する"), func():
 		sound("back")
 		api(["stop-app", b.id], func(_d): load_behind()), true]])
 
@@ -969,7 +966,7 @@ func fill_tasks() -> void:
 		it.mouse_filter = MOUSE_FILTER_PASS
 		it.pressed.connect(switch_to.bind(w.id))
 		it.closed.connect(close_windows.bind([w.id]))
-		it.options.connect(func(): dialog(it.title, [[L.t("切り替える"), switch_to.bind(w.id), false], [L.t("閉じる"), close_windows.bind([w.id]), true], [L.t("やめる"), Callable(), false]]))
+		it.options.connect(func(): dialog(it.title, [[L.t("切り替える"), switch_to.bind(w.id), false], [L.t("アプリを閉じる"), close_windows.bind([w.id]), true], [L.t("やめる"), Callable(), false]]))
 		tasks.add_child(it)
 		if not w.app.is_empty():
 			icon_queue.append([it, w.app])
@@ -991,7 +988,7 @@ func fill_behind() -> void:
 	for b in behind:
 		var it := Item.new(self, "task", b.name)
 		var mb := int(b.memory / 1048576.0)
-		it.sub = (L.t("タスクトレイに常駐") if b.tray != "" else L.t("画面なしで動作中")) + (L.t("・メモリ %d MB") % mb if mb else "")
+		it.sub = L.t("裏で待機中") + (L.t("・メモリ %d MB") % mb if mb else "")
 		it.data = {id = b.id, app = {id = b.appid, name = b.name, icon = b.icon, kind = "app"}}
 		it.custom_minimum_size = Vector2(540, 200)
 		it.mouse_filter = MOUSE_FILTER_PASS
@@ -1061,11 +1058,11 @@ func turn_tab(d: int) -> void:
 func build_settings() -> void:
 	var v := VBoxContainer.new()
 	v.position = Vector2(MARGIN - 20, 170)
-	v.add_theme_constant_override("separation", 6)
+	v.add_theme_constant_override("separation", 4)
 	pages.settings.add_child(v)
 	for i in CATS.size():
 		var c := Item.new(self, "cat", L.t(CATS[i][0]), CATS[i][1])
-		c.custom_minimum_size = Vector2(420, 88)
+		c.custom_minimum_size = Vector2(420, 82)
 		c.pressed.connect(enter_rows)
 		v.add_child(c)
 		cats.append(c)
@@ -1121,7 +1118,6 @@ func show_cat(i: int) -> void:
 			var b := add_row(L.t("画面の明るさ"), "slider", 50)
 			b.adjusted.connect(func(v): later("bright", ["set-brightness", v]))
 			api(["brightness"], func(d): upd(b, d.get("brightness")))
-			dark_row()
 			display_rows()
 		1:
 			var v := add_row(L.t("音量"), "slider", stat.get("volume", 0))
@@ -1130,7 +1126,6 @@ func show_cat(i: int) -> void:
 			m.pressed.connect(func():
 				upd(m, not m.value)
 				api(["toggle-mute"], func(_d): poll()))
-			sound_row()
 			head(L.t("音の出力先"))
 			var g1 := gen
 			api(["audio"], func(d):
@@ -1191,7 +1186,11 @@ func show_cat(i: int) -> void:
 		4:
 			dark_row()
 			look_rows()
-			sound_row()
+			var mb := add_row(L.t("動きのぼかし"), "slider", cfg.blur, L.t("アプリを開いたり戻ったりするときの残像。0%で使いません"))
+			mb.adjusted.connect(func(v):
+				cfg.blur = v
+				save())
+		5:
 			var s := add_row(L.t("右のボタンで決定する"), "toggle", cfg.swap, L.t("任天堂のコントローラーと同じ配置にします"))
 			s.pressed.connect(func():
 				cfg.swap = not cfg.swap
@@ -1205,25 +1204,18 @@ func show_cat(i: int) -> void:
 				save()
 				send_pad()
 				cmd("buzz:ok"))
-			var style: Array = FRAMES.filter(func(f): return f[0] == cfg.frame)
-			add_row(L.t("選択の枠の動き"), "choice", L.t(style[0][1]) if style.size() else "").pressed.connect(open_sub.bind(L.t("選択の枠の動き"), func():
-				# Stays open: moving up and down right here shows the difference.
-				var all := []
-				for f in FRAMES:
-					var r := add_row(L.t(f[1]), "radio")
-					r.selected = f[0] == cfg.frame
-					all.append(r)
-					r.pressed.connect(func():
-						cfg.frame = f[0]
-						save()
-						for o in all:
-							o.selected = o == r
-							o.queue_redraw())))
-			var mb := add_row(L.t("動きのぼかし"), "slider", cfg.blur, L.t("アプリを開いたり戻ったりするときの残像。0%で使いません"))
-			mb.adjusted.connect(func(v):
-				cfg.blur = v
-				save())
 			add_row(L.t("カーソル操作"), "value", L.t("左スティックを押し込むと切り替え"))
+		6:
+			for r in KEYS:
+				add_row(L.t(r[0]), "value", L.t(r[1]))
+		7:
+			sound_row()
+			var u := add_row(L.t("SuperキーをTile Homeで使う"), "toggle", cfg.superkey, L.t("オフにするとKDEのショートカットに戻ります"))
+			u.pressed.connect(func():
+				cfg.superkey = not cfg.superkey
+				upd(u, cfg.superkey)
+				save()
+				cmd("super:%d" % int(cfg.superkey)))
 			var path := OS.get_environment("HOME") + "/.config/autostart/tile-home.desktop"
 			var a := add_row(L.t("ログインしたら自動で開く"), "toggle", FileAccess.file_exists(path))
 			a.pressed.connect(func():
@@ -1234,10 +1226,10 @@ func show_cat(i: int) -> void:
 					DirAccess.copy_absolute(OS.get_environment("HOME") + "/.local/share/applications/tile-home.desktop", path)
 				upd(a, FileAccess.file_exists(path)))
 			var r := add_row(L.t("タイルを最初の並びに戻す"), "link")
-			r.pressed.connect(func(): dialog(L.t("タイルを最初の並びに戻しますか？"), [[L.t("戻す"), func():
+			r.pressed.connect(func(): dialog(L.t("タイルを最初の並びに戻します"), [[L.t("やめる"), Callable(), false], [L.t("戻す"), func():
 				reset_pins()
 				build_home()
-				fill_grid(), true], [L.t("やめる"), Callable(), false]]))
+				fill_grid(), true]]))
 			add_row("Language / 言語", "choice", {ja = "日本語", en = "English"}.get(cfg.lang, L.t("パソコンの設定に合わせる"))).pressed.connect(open_sub.bind("Language / 言語", func():
 				for k in [["", L.t("パソコンの設定に合わせる")], ["ja", "日本語"], ["en", "English"]]:
 					var o := add_row(k[1], "radio")
@@ -1255,7 +1247,7 @@ func show_cat(i: int) -> void:
 						get_tree().quit())))
 			var q := add_row(L.t("Tile Homeを終了する"), "link")
 			q.pressed.connect(func(): get_tree().quit())
-		5:
+		8:
 			add_row(L.t("調子を確かめる"), "link", "", L.t("部品がどれも動いているか調べて、止まっていれば直します")).pressed.connect(open_sub.bind(L.t("調子を確かめる"), show_health))
 			var g5 := gen
 			api(["sysinfo"], func(d):
@@ -1267,15 +1259,6 @@ func show_cat(i: int) -> void:
 				add_row("CPU", "value", d.cpu)
 				add_row("GPU", "value", d.gpu)
 				add_row(L.t("パソコンの名前"), "value", d.hostname))
-		6:
-			var u := add_row(L.t("SuperキーをTile Homeで使う"), "toggle", cfg.superkey, L.t("オフにするとKDEのショートカットに戻ります"))
-			u.pressed.connect(func():
-				cfg.superkey = not cfg.superkey
-				upd(u, cfg.superkey)
-				save()
-				cmd("super:%d" % int(cfg.superkey)))
-			for r in KEYS:
-				add_row(L.t(r[0]), "value", L.t(r[1]))
 
 func show_health() -> void:
 	var g := gen
@@ -1480,7 +1463,7 @@ func repaint() -> void:
 
 func look_rows() -> void:
 	# Theme and colours. Each list stays open, so that the choice can be seen at once.
-	for k in [["theme", "themes", L.t("テーマ")], ["accent", "accents", L.t("目立たせる色")], ["warn", "warns", L.t("注意の色")]]:
+	for k in [["theme", "themes", L.t("テーマ")], ["accent", "accents", L.t("目立たせる色")]]:
 		var all: Dictionary = Look.load_table()[k[1]]
 		var now: Dictionary = all.get(cfg[k[0]], all.values()[0])
 		add_row(k[2], "choice", L.t(now.name)).pressed.connect(open_sub.bind(k[2], func():
@@ -1633,7 +1616,7 @@ func shell_ended() -> void:
 	if shell_falls.size() == 6:
 		push_error("shell.py keeps ending; see ~/.cache/tile-home/shell.log")
 		api(["super-back"])           # better KDE's Super key than none
-		toast(L.t("ショートカットが使えません。直し続けています"))
+		toast(L.t("ショートカットが使えません。直し続けています"), "error")
 	await get_tree().create_timer(20.0 if hopeless else 0.5).timeout
 	if closing or pipe:
 		return
@@ -1771,7 +1754,7 @@ func on_shell(e: Dictionary) -> void:
 		"found":
 			found(e)
 		"toast":
-			toast(e.text)
+			toast(e.text, "error")
 		"list":
 			refresh_windows()
 		"desktop":
@@ -2255,7 +2238,7 @@ func fill_dock() -> void:
 		else: cmd("home"))
 	x += 190
 	var two := not split.is_empty()
-	var right := size.x - (792 if two else 592) - (78 if cursor_on else 0)
+	var right := size.x - (718 if two else 518) - (78 if cursor_on else 0)
 	var order := windows
 	if two:
 		# The pair comes first, left app on the left.
@@ -2284,15 +2267,14 @@ func fill_dock() -> void:
 			set_icon(i, w.app)
 		x += wide + 10
 	if two:
-		add.call(size.x - 492, L.t("1つに戻す"), "single", 210.0, func(): cmd("unsplit"))
+		add.call(size.x - 418, L.t("1つに戻す"), "single", 210.0, func(): cmd("unsplit"))
 	elif stage_id != "":
-		add.call(size.x - 572, L.t("2つ並べる"), "split", 210.0, func(): cmd("split"))
-		add.call(size.x - 352, "", "max", 68.0, func(): cmd("max"))
+		add.call(size.x - 498, L.t("2つ並べる"), "split", 210.0, func(): cmd("split"))
+		add.call(size.x - 278, "", "max", 68.0, func(): cmd("max"))
 	if cursor_on:
-		var c: Item = add.call(size.x - (866 if two else 666), "", "gamepad", 68.0, func(): cmd("cursor"))
+		var c: Item = add.call(size.x - (792 if two else 592), "", "gamepad", 68.0, func(): cmd("cursor"))
 		c.lit = true
-	add.call(size.x - 200, "", "tray", 68.0, func(): cmd("tray"))
-	add.call(size.x - 274, "", "mute" if stat.get("muted", false) else "sound", 68.0, func(): cmd("quick"))
+	add.call(size.x - 200, "", "mute" if stat.get("muted", false) else "sound", 68.0, func(): cmd("quick"))
 	dock.queue_redraw()
 
 func open_file(e: Dictionary) -> void:
@@ -2319,27 +2301,48 @@ func open_file(e: Dictionary) -> void:
 	await get_tree().create_timer(12.0).timeout
 	if n == stage_n and stage_id == "" and page == "stage":
 		leave_stage()
-		toast(L.t("開けませんでした"))
+		toast(L.t("開けませんでした。もう一度試してください"), "error")
 
-func toast(t: String) -> void:
+var undo := Callable()        # takes back the last thing, while its message is up
+
+func toast(t: String, sort := "done", back := Callable()) -> void:
+	# sort: "done", "error", "note" (something to know or do first), or "busy" (still at it: no mark, no sound).
 	if toast_box:
 		toast_box.queue_free()
-	var w := minf(Item.BOLD.get_string_size(t, 0, -1, 26).x + 80, size.x - 200)
+	undo = back
 	var b := Item.new(self, "toast", t)
-	toast_box = b
+	b.control = sort
 	b.focus_mode = FOCUS_NONE
-	b.mouse_filter = MOUSE_FILTER_IGNORE
+	b.sub = ("%s  %s" % ["Y" if has_pad() else "Ctrl+Z", L.t("元に戻す")]) if back.is_valid() else ""
+	var side := 64.0 if sort != "busy" else 0.0
+	var more := Item.BOLD.get_string_size(b.sub, 0, -1, 24).x + 72 if b.sub != "" else 0.0
+	var w := minf(Item.BOLD.get_string_size(t, 0, -1, 26).x + 80 + side + more, size.x - 200)
+	b.value = more
+	b.mouse_filter = MOUSE_FILTER_STOP if back.is_valid() else MOUSE_FILTER_IGNORE
+	b.pressed.connect(take_back)
+	toast_box = b
 	b.z_index = 50
 	b.size = Vector2(w, 72)
 	b.position = Vector2((size.x - w) / 2, size.y - 180)
 	b.modulate.a = 0
 	add_child(b)
+	if sort != "busy" and cfg.sounds and active:
+		players[sort].play()
 	var tw := b.create_tween()
 	tw.tween_property(b, "modulate:a", 1.0, 0.15)
-	tw.tween_interval(3.5)
+	tw.tween_interval(7.0 if back.is_valid() else 3.5)
 	tw.tween_property(b, "modulate:a", 0.0, 0.3)
 	tw.tween_callback(b.queue_free)
-	tw.finished.connect(func(): if toast_box == b: toast_box = null)
+	tw.finished.connect(func():
+		if toast_box == b:
+			toast_box = null
+			undo = Callable())
+
+func take_back() -> void:
+	var f := undo
+	undo = Callable()
+	if f.is_valid():
+		f.call()
 
 func ask(t: String, value: String, done: Callable, same := false) -> void:
 	# A dialog with one text field; Enter confirms.
@@ -2411,7 +2414,7 @@ func welcome() -> void:
 		p.add_child(Forms.words(self, rows_[i][0], Rect2(80, 122 + i * 62, 260, 44), 28))
 		p.add_child(Forms.words(self, rows_[i][1], Rect2(350, 122 + i * 62, 760, 44), 28))
 	p.add_child(Forms.words(self, L.t("Superキーは、Tile Homeを使っている間だけ借りています。"), Rect2(80, 392, 1020, 40), 24))
-	p.add_child(Forms.words(self, L.t("やめるとき: 設定 → ホーム画面 →「Tile Homeを終了する」。KDEは元どおりになります。"), Rect2(80, 436, 1020, 40), 24))
+	p.add_child(Forms.words(self, L.t("終わるとき: 設定 → Tile Home →「Tile Homeを終了する」。KDEは元どおりになります。"), Rect2(80, 436, 1020, 40), 24))
 	Forms.button(self, p, Rect2(280, 520, 600, 84), L.t("はじめる"), func(): close_overlay()).grab_focus()
 
 func power_menu() -> void:
@@ -2515,6 +2518,7 @@ func show_overlay(n: String) -> void:
 	if toast_box:
 		toast_box.queue_free()
 		toast_box = null
+		undo = Callable()
 	pages[page].focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
 	overlay = ColorRect.new()
 	overlay.name = n
@@ -2686,9 +2690,6 @@ func draw_top() -> void:
 	top.draw_texture_rect(Icons.tex("mute" if stat.muted else "sound"), Rect2(x, 66, 38, 38), false, col.text)
 	quick_hit = Rect2(x - 14, 50, 118, 70)
 	x -= 54
-	top.draw_texture_rect(Icons.tex("tray"), Rect2(x, 66, 38, 38), false, col.text)
-	tray_hit = Rect2(x - 14, 50, 58, 70)
-	x -= 54
 	top.draw_texture_rect(Icons.tex("find"), Rect2(x, 66, 38, 38), false, col.text)
 	find_hit = Rect2(x - 14, 50, 58, 70)
 	if cursor_on:
@@ -2717,9 +2718,9 @@ func draw_hints() -> void:
 	if page == "clips" and lib.clips.back_to != "":
 		h[0][1] = L.t("貼り付け")
 	elif lib.has(page) and page != "clips":
-		h.append(["R3" if pad else "R", L.t("共有"), share])
+		h.append(["R3" if pad else "R", L.t("スマホに送る"), share])
 		if lib[page].marks.size():
-			h[1][1] = L.t("選択をやめる")
+			h[1][1] = L.t("選択を外す")
 		if can_peek() and not overlay:
 			h.append(["START" if pad else "Space", L.t("中を見る"), peek])
 	if page == "files":
@@ -2770,7 +2771,8 @@ func has_pad() -> bool:
 	return false
 
 func make_sounds() -> void:
-	for s in [["move", 1250.0, 0.035, 0.10], ["ok", 880.0, 0.11, 0.18], ["back", 520.0, 0.09, 0.16]]:
+	for s in [["move", 1250.0, 0.035, 0.10], ["ok", 880.0, 0.11, 0.18], ["back", 520.0, 0.09, 0.16],
+			["done", 1046.0, 0.16, 0.13], ["note", 660.0, 0.2, 0.15], ["error", 262.0, 0.24, 0.2]]:
 		var data := PackedByteArray()
 		var n := int(44100 * s[2])
 		data.resize(n * 2)

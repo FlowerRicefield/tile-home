@@ -9,4 +9,4 @@ grep -o '"accent": *"[a-z]*"' $H/.config/tile-home/config.json; cat $TILE_HOME_C
 kwrite >/dev/null 2>&1 & K=$!; sleep 5
 busctl --user call org.tilehome.Shell /NotificationWatcher org.kde.NotificationWatcher Notify ususssasa\{sv\}i 7 test 0 "" "A notification" "Its text" 2 open Open 0 5000 >/dev/null; sleep 1.2; s l10
 v move:1500,400 wait:.3 move:1905,12 wait:.2 move:1908,10 wait:1.2; s l11; kill $K
-for x in shell osd quick tray super; do printf "$x=%s " $(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded tile-home-$x); done; echo
+for x in shell osd quick super; do printf "$x=%s " $(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded tile-home-$x); done; echo

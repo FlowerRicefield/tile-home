@@ -7,7 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
+import urllib.parse
 import zipfile
 
 import lang
@@ -37,7 +39,7 @@ KIND = {"." + e: k for k, v in EXT.items() for e in v.split()}
 
 def user_dir(key, fallback):
     try:
-        with open(os.path.expanduser("~/.config/user-dirs.dirs")) as f:
+        with open(os.path.join(HOME, ".config/user-dirs.dirs")) as f:
             m = re.search(rf'^XDG_{key}_DIR="([^"]+)"', f.read(), re.M)
         if m:
             return m.group(1).replace("$HOME", HOME)
@@ -296,11 +298,12 @@ def pocket_put(ident, paths, rule=None):
 def pocket_take(ident, paths):
     """Out of the pocket, never off the disk. A folder's contents go with it, or they would turn up one by one."""
     p = pocket_of(ident)
-    failed = 0
+    failed, was = 0, []
     for x in paths:
         every = [x] + ([q for q in inside(x) if any(has(labels(q), r) for r in p["rules"])] if os.path.isdir(x) else [])
+        was += [[q, attr(q, PROJECT), attr(q, TAGS)] for q in every]
         failed += attributes(every, [], p["rules"])["failed"] > 0
-    return {"ok": True, "count": len(paths) - failed, "failed": failed}
+    return {"ok": True, "count": len(paths) - failed, "failed": failed, "undo": was}
 
 
 def rename_many(pairs):
@@ -312,7 +315,7 @@ def rename_many(pairs):
     if len(set(news)) < len(news):
         return {"ok": False, "error": lang.t("同じ名前が2つできてしまいます")}
     if any(os.path.lexists(n) and n not in froms for n in news):
-        return {"ok": False, "error": lang.t("同じ名前のものがあります")}
+        return {"ok": False, "error": lang.t("同じ名前のものがあります。別の名前にしてください")}
     done = []
     try:
         for i, (p, _) in enumerate(pairs):
@@ -424,7 +427,7 @@ def convert(paths, to):
             if os.path.exists(tmp):
                 os.remove(tmp)
     return {"ok": bool(made), "path": made[0] if made else "", "count": len(made), "failed": failed,
-            "error": "" if made else lang.t("変換できませんでした")}
+            "error": "" if made else lang.t("変換できませんでした。ほかの形式を試してください")}
 
 
 def details(paths):
@@ -486,16 +489,22 @@ def many(op, a):
             return pocket_put(a["id"], a["paths"], a.get("rule"))
         if op == "take":
             return pocket_take(a["id"], a["paths"])
+        if op == "restore":
+            return restore(a["pairs"])
+        if op == "relabel":
+            return relabel(a["was"])
         # trash, copy, move: one after the other; the first problem is reported
-        done, error, path = 0, "", ""
+        done, error, path, undo = 0, "", "", []
         for p in a["paths"]:
             r = operate(op, p, *([a["to"]] if "to" in a else []))
             if r["ok"]:
                 done += 1
                 path = path or r.get("path", "")
+                undo += [r["undo"]] if r.get("undo") else []
             else:
                 error = error or r.get("error", "")
-        return {"ok": done > 0, "count": done, "failed": len(a["paths"]) - done, "path": path, "error": error}
+        return {"ok": done > 0, "count": done, "failed": len(a["paths"]) - done, "path": path, "error": error,
+                "undo": undo if len(undo) == done else []}
     except OSError as e:
         return {"ok": False, "error": why(e)}
 
@@ -503,7 +512,7 @@ def many(op, a):
 def why(e):
     return {errno.ENOENT: lang.t("元のファイルが見つかりません"), errno.EACCES: lang.t("書き込みが許可されていません"),
             errno.EPERM: lang.t("書き込みが許可されていません"), errno.EROFS: lang.t("書き込みが許可されていません"),
-            errno.ENOSPC: lang.t("空き容量が足りません"), errno.ENOTSUP: lang.t("この場所のファイルにはタグを付けられません")}.get(getattr(e, "errno", None), lang.t("うまくいきませんでした"))
+            errno.ENOSPC: lang.t("空き容量が足りません"), errno.ENOTSUP: lang.t("この場所のファイルにはタグを付けられません")}.get(getattr(e, "errno", None), lang.t("うまくいきませんでした。もう一度試してください"))
 
 
 def entry(e):
@@ -658,24 +667,100 @@ def bad_name(name):
     return not name.strip() or "/" in name or name in (".", "..")
 
 
+def bin_folders(path):
+    """The trash cans a file may end up in: the user's own, and those at the top of its drive."""
+    top = os.path.dirname(os.path.abspath(path))
+    while not os.path.ismount(top):
+        top = os.path.dirname(top)
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return [(os.path.join(data, "Trash"), "/"), (os.path.join(top, ".Trash", str(os.getuid())), top), (os.path.join(top, f".Trash-{os.getuid()}"), top)]
+
+
+def bins(path):
+    res = set()
+    for b, _ in bin_folders(path):
+        try:
+            res.update(os.path.join(b, "info", n) for n in os.listdir(os.path.join(b, "info")))
+        except OSError:
+            pass
+    return res
+
+
+def in_bin(path, before):
+    """[its note in the trash can, where it was], or None when that is not certain."""
+    path = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))
+    for b, top in bin_folders(path):
+        try:
+            new = [n for n in os.listdir(os.path.join(b, "info")) if os.path.join(b, "info", n) not in before]
+        except OSError:
+            continue
+        for n in new:
+            info = os.path.join(b, "info", n)
+            with open(info, encoding="utf-8", errors="replace") as f:
+                was = next((urllib.parse.unquote(x[5:].strip()) for x in f if x.startswith("Path=")), "")
+            was = os.path.join(top, was)
+            if os.path.join(os.path.realpath(os.path.dirname(was)), os.path.basename(was)) == path:
+                return [info, path]
+    return None
+
+
+def restore(pairs):
+    """Back out of the trash can. A name taken meanwhile is left alone; the file then gets a free one."""
+    done, error, path = 0, None, ""
+    for info, was in pairs:
+        try:
+            kept = os.path.join(os.path.dirname(os.path.dirname(info)), "files", os.path.basename(info).removesuffix(".trashinfo"))
+            if not os.path.lexists(kept):
+                raise FileNotFoundError(errno.ENOENT, kept)
+            os.makedirs(os.path.dirname(was), exist_ok=True)
+            dst = free_name(os.path.dirname(was), os.path.basename(was)) if os.path.lexists(was) else was
+            shutil.move(kept, dst)
+            os.remove(info)
+            done += 1
+            path = path or dst
+        except OSError as e:
+            error = error or e
+    if not done and error:
+        raise error
+    return {"ok": True, "count": done, "failed": len(pairs) - done, "path": path}
+
+
+def relabel(was):
+    """Attributes as they were before something was taken out of a pocket: [[path, projects, tags]]"""
+    done = []
+    for p, projects, tags in was:
+        try:
+            set_attr(p, PROJECT, projects)
+            set_attr(p, TAGS, tags)
+            done.append(p)
+        except OSError:
+            pass
+    remember(done, [], [])
+    return {"ok": bool(done), "count": len(done), "failed": len(was) - len(done)}
+
+
 def operate(op, *a):
     """Nothing here ever overwrites or permanently deletes a file."""
     try:
         if op == "trash":
+            before = bins(a[0])
             r = subprocess.run(["gio", "trash", "--", a[0]], capture_output=True, text=True)
-            return {"ok": r.returncode == 0, "error": r.stderr.strip()}
+            if r.returncode:
+                print("trash:", r.stderr.strip(), file=sys.stderr)
+                return {"ok": False, "error": lang.t("ごみ箱に入れられませんでした")}
+            return {"ok": True, "undo": in_bin(a[0], before)}
         if op == "rename":
             dst = os.path.join(os.path.dirname(a[0]), a[1])
             if bad_name(a[1]):
-                return {"ok": False, "error": lang.t("その名前は使えません")}
+                return {"ok": False, "error": lang.t("その名前は使えません。別の名前にしてください")}
             if os.path.lexists(dst):
-                return {"ok": False, "error": lang.t("同じ名前のものがあります")}
+                return {"ok": False, "error": lang.t("同じ名前のものがあります。別の名前にしてください")}
             os.rename(a[0], dst)
             follow(a[0], dst)
             return {"ok": True, "path": dst}
         if op == "mkdir":
             if bad_name(a[1]):
-                return {"ok": False, "error": lang.t("その名前は使えません")}
+                return {"ok": False, "error": lang.t("その名前は使えません。別の名前にしてください")}
             dst = free_name(a[0], a[1])
             os.mkdir(dst)
             return {"ok": True, "path": dst}

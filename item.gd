@@ -346,21 +346,8 @@ func move_halo(dt: float) -> void:
 			pop_at(goal, rad)
 			was = halo_at
 			was_r = halo_r
-		elif main.cfg.frame == "ball":
-			fly_ball(goal, rad, dt)
-		elif main.cfg.frame == "steps":
-			roll_ball(goal, rad, dt)
 		else:
-			var k := 1.0 - exp(-main.HALO_PULL * dt)
-			halo_at = halo_at.lerp(goal, k)
-			halo_r = lerpf(halo_r, rad, k)
-			halo_grown = 1.0
-			halo_big = Vector3(goal.z, goal.w, rad)
-			if halo_at.distance_to(goal) < 0.5:
-				halo_at = goal
-				halo_r = rad
-				was = goal
-				was_r = rad
+			roll_ball(goal, rad, dt)
 		# Motion blur: the way it went while the "shutter" was open.
 		# Never from before the start, and short enough that the frame stays easy to follow.
 		var step := was.distance_to(halo_at)
@@ -369,23 +356,6 @@ func move_halo(dt: float) -> void:
 			open = minf(main.shutter() / dt, minf(halo_from.distance_to(halo_at), 90.0) / step)
 		draw_halo(halo_at + (was - halo_at) * open, halo_r + (was_r - halo_r) * open)
 	main.halo_last = {at = halo_at + Vector4(global_position.x, global_position.y, 0, 0), r = halo_r, grown = halo_grown, big = halo_big, page = main.page, overlay = main.overlay, time = Time.get_ticks_msec()}
-
-func fly_ball(goal: Vector4, rad: float, dt: float) -> void:
-	# The frame shrinks to a ball, flies over and pops open. A new target in between just
-	# redirects it: while a direction is held it stays a ball.
-	var left := Vector2(goal.x - halo_at.x, goal.y - halo_at.y) * exp(-main.BALL_PULL * dt)
-	if left.length() < 0.3:
-		left = Vector2.ZERO
-	halo_big = halo_big.lerp(Vector3(goal.z, goal.w, rad), 1.0 - exp(-30.0 * dt))
-	var way := Vector2(goal.x - halo_from.x, goal.y - halo_from.y).length()
-	if left.length() > maxf(way * 0.1, 6.0):
-		halo_grown *= exp(-38.0 * dt)
-		halo_push = 0.0
-	else:
-		pop_halo(dt)
-		if left == Vector2.ZERO and halo_grown == 1.0:
-			halo_big = Vector3(goal.z, goal.w, rad)
-	place_ball(Vector2(goal.x, goal.y) - left)
 
 func roll_ball(goal: Vector4, rad: float, dt: float) -> void:
 	# One thing after the other: shrink on the spot, cross over at a steady speed, pop open there.
@@ -564,7 +534,26 @@ func _draw() -> void:
 				text(BOLD if foc else REG, title, Rect2(16, size.y - 56, size.x - 32, 50), 21, C.text, HORIZONTAL_ALIGNMENT_CENTER)
 		"toast":
 			box(full, C.text, 36)
-			text(BOLD, title, full.grow_individual(-30, 0, -30, 0), 26, C.bg, HORIZONTAL_ALIGNMENT_CENTER)
+			var left := 34.0
+			if control != "busy":
+				# A mark for each sort of message, told apart by its shape.
+				var c := Vector2(50, size.y / 2)
+				draw_circle(c, 18, C.bg, true, -1, true)
+				match control:
+					"done": draw_polyline(PackedVector2Array([c + Vector2(-8, 0), c + Vector2(-2, 7), c + Vector2(9, -6)]), C.text, 4, true)
+					"error":
+						draw_line(c + Vector2(-7, -7), c + Vector2(7, 7), C.text, 4, true)
+						draw_line(c + Vector2(7, -7), c + Vector2(-7, 7), C.text, 4, true)
+					"note":
+						draw_line(c + Vector2(0, -9), c + Vector2(0, 3), C.text, 4, true)
+						draw_circle(c + Vector2(0, 9), 2.4, C.text, true, -1, true)
+				left = 84.0
+			var more := float(value) if sub != "" else 0.0
+			text(BOLD, title, full.grow_individual(-left, 0, -30 - more, 0), 26, C.bg, HORIZONTAL_ALIGNMENT_LEFT)
+			if sub != "":
+				var r := Rect2(size.x - more - 8, 10, more - 6, size.y - 20)
+				box(r, C.bg, 26)
+				text(BOLD, sub, r, 24, C.text, HORIZONTAL_ALIGNMENT_CENTER)
 		"viewer":
 			var cy := size.y / 2
 			for x in [70.0, size.x - 70.0]:

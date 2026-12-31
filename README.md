@@ -22,7 +22,7 @@ Apps open inside Tile Home and shrink back into their tile, so you never fall ou
 - Files and a gallery, with tags, renaming, converting and previews of pictures, music, documents and 3D models
 - Pockets (prototype): folders that gather files by project or tag, wherever they are stored
 - Clipboard history and templates (`Super+V`)
-- Its own volume display, notifications, quick settings, system tray and settings pages
+- Its own volume display, notifications, quick settings and settings pages
 - Gamepad: pointer mode, on-screen keyboard, vibration
 - Sends files to a phone through KDE Connect
 - Light and dark, a soft (neumorphic) theme, and a choice of colours, including none at all
@@ -46,7 +46,7 @@ cd tile-home
 
 If something is missing, `install.sh` stops and prints the `pacman` command to run. It does not need root and only writes to your home folder.
 
-Start **Tile Home** from the KDE menu, or run `tile-home`. To open it at login: Settings, Home screen.
+Start **Tile Home** from the KDE menu, or run `tile-home`. To open it at login: Settings, Tile Home.
 
 ## Keys
 
@@ -68,7 +68,7 @@ The whole list is in Settings, Keyboard.
 
 ## What it changes in KDE
 
-While Tile Home runs, it borrows the Super key and hides KDE's own volume display and notification popups. Quitting (Settings, Home screen, Quit Tile Home) gives all of it back. Alt+Tab keeps the Tile Home look until you uninstall.
+While Tile Home runs, it borrows the Super key and hides KDE's own volume display and notification popups. Quitting (Settings, Tile Home, Quit Tile Home) gives all of it back. Alt+Tab keeps the Tile Home look until you uninstall.
 
 If it ever crashes and the Super key does not come back:
 

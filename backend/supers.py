@@ -9,16 +9,17 @@ KEY_META = 0x01000022             # Super pressed on its own
 SAVED = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "tile-home/kde-shortcuts.json")
 LEFT, UP, RIGHT, DOWN = 0x01000012, 0x01000013, 0x01000014, 0x01000015
 # action name in super.js: key
-OURS = {"TileHomeSuper": KEY_META, "TileHomeTasks": META | 0x01000001, "TileHomeClose": META | ord("Q"), "TileHomeFiles": META | ord("E"), "TileHomeFind": META | ord("F"),
-        "TileHomePhotos": META | ord("P"), "TileHomeApps": META | ord("A"), "TileHomeClips": META | ord("V"), "TileHomeSettings": META | ord("I"),
+OURS = {"TileHomeSuper": KEY_META, "TileHomeTasks": META | 0x01000001, "TileHomeFiles": META | ord("E"), "TileHomeFind": META | ord("F"),
+        "TileHomePhotos": META | ord("P"), "TileHomeClips": META | ord("V"), "TileHomeSettings": META | ord("I"),
         "TileHomePair": META | ord("W"), "TileHomeLeft": META | LEFT, "TileHomeRight": META | RIGHT,
-        "TileHomeTray": META | ord("T"), "TileHomeNarrow": META | SHIFT | LEFT, "TileHomeWide": META | SHIFT | RIGHT,
+        "TileHomeNarrow": META | SHIFT | LEFT, "TileHomeWide": META | SHIFT | RIGHT,
         "TileHomeMax": META | UP, "TileHomeDown": META | DOWN,
         **{f"TileHomeTile{n}": META | ord(str(n)) for n in range(1, 10)}}
 
 
 def uses_super(k):
     return bool(k & META) or k == KEY_META
+GONE = ("TileHomeZoom", "TileHomeClose", "TileHomeApps", "TileHomeTray")      # of earlier versions
 
 
 def stays(component, action):
@@ -78,7 +79,7 @@ class Supers:
         for a in mine:
             self.put(a, [OURS[a[1]]])
         for a, _ in now:
-            if a[1] == "TileHomeZoom":       # Shift+Space in earlier versions
+            if a[0] == "kwin" and a[1] in GONE:
                 self.iface("/kglobalaccel", "KGlobalAccel").unRegister(dbus.Array(a, signature="s"), timeout=3)
         return len(mine) == len(OURS)
 

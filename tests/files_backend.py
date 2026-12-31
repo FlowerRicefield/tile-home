@@ -81,4 +81,18 @@ before = F.labels(three); F.many("pocket-drop", {"id": x}); ok("pocket gone, fil
 ok("put in a pocket that is gone", not F.many("put", {"id": x, "paths": [three]})["ok"])
 os.symlink(T, T + "/dl/loop"); ok("a link in circles", see(w) is not None)
 open(F.POCKET_FILE, "w").write("[{"); ok("a broken list is set aside", F.pockets() == [] and open(F.POCKET_FILE + ".broken").read() == "[{")
+# --- the trash can and back
+os.environ["XDG_DATA_HOME"] = T + "/.data"
+a1 = at("dl/同じ 名前%20.txt", "one"); F.set_attr(a1, F.PROJECT, "箱"); a2 = at("work/同じ 名前%20.txt", "two")
+os.makedirs(T + "/dl/sub"); at("dl/sub/x.txt", "x")
+r = F.many("trash", {"paths": [a1, a2, T + "/dl/sub"]})
+ok("trashed, and it knows the way back", r["ok"] and len(r["undo"]) == 3 and not any(map(os.path.exists, (a1, a2, T + "/dl/sub"))))
+at("work/同じ 名前%20.txt", "new"); r2 = F.many("restore", {"pairs": r["undo"]})
+ok("all back, with contents and attributes", r2["count"] == 3 and open(a1).read() == "one" and F.labels(a1) == {"projects": ["箱"]} and os.path.exists(T + "/dl/sub/x.txt"))
+ok("a new file in its place is not overwritten", open(a2).read() == "new" and any(open(os.path.join(T, "work", n)).read() == "two" for n in os.listdir(T + "/work") if n.startswith("同じ")))
+ok("nothing left in the trash can", os.listdir(T + "/.data/Trash/info") == [] and os.listdir(T + "/.data/Trash/files") == [])
+ok("twice: says so", not F.many("restore", {"pairs": r["undo"]})["ok"])
+lab(three, project="箱、別", add=["大事"]); before = F.labels(three); q = pk("q", "箱")
+r = F.many("take", {"id": q, "paths": [three]}); ok("taken out", F.labels(three) != before)
+F.many("relabel", {"was": r["undo"]}); ok("and put back as it was", F.labels(three) == before)
 import shutil; shutil.rmtree(T); print("FAILED", bad) if bad else print("all good"); sys.exit(bad)

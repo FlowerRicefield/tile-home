@@ -120,43 +120,6 @@ def press(bus, key):
         return e.get_dbus_name() == "org.freedesktop.DBus.Error.NoReply"
 
 
-def menu_object(bus, key):
-    service, path = split(key)
-    m = bus.get_object(service, path, introspect=False).Get(ITEM, "Menu", dbus_interface=PROPS, timeout=2)
-    return dbus.Interface(bus.get_object(service, m, introspect=False), MENU)
-
-
-def menu(bus, key, parent=0):
-    m = menu_object(bus, key)
-    try:
-        m.AboutToShow(dbus.Int32(parent), timeout=1)
-    except dbus.DBusException:
-        pass
-    _rev, (_id, _p, kids) = m.GetLayout(dbus.Int32(parent), dbus.Int32(1), dbus.Array([], signature="s"), timeout=2)
-    rows = []
-    for i, p, _k in kids:
-        if not p.get("visible", True):
-            continue
-        if p.get("type") == "separator":
-            if rows and rows[-1]["type"] != "sep":
-                rows.append({"type": "sep", "id": 0, "label": "", "enabled": False, "sub": False, "check": False})
-            continue
-        label = re.sub(r"_(.)", r"\1", str(p.get("label", "")))
-        rows.append({"type": "item", "id": int(i), "label": label, "enabled": bool(p.get("enabled", True)),
-                     "sub": p.get("children-display") == "submenu",
-                     "check": bool(p.get("toggle-type")) and int(p.get("toggle-state", 0)) == 1})
-    while rows and rows[-1]["type"] == "sep":
-        rows.pop()
-    return rows
-
-
-def choose(bus, key, i):
-    menu_object(bus, key).Event(dbus.Int32(i), "clicked", dbus.String("", variant_level=1),
-                                dbus.UInt32(int(time.time()) & 0xFFFFFFFF), timeout=3)
-
-
-# ---------------------------------------------------------------- apps running without a window
-
 def used(group):
     try:
         with open("/sys/fs/cgroup" + group + "/memory.current") as f:

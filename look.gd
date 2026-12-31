@@ -1,5 +1,5 @@
 class_name Look
-# Every colour comes from look/look.json: theme (surfaces and text), accent, and the colour of warnings.
+# Every colour comes from look/look.json: theme (surfaces and text) and accent, which brings the colour of warnings.
 # backend/look.py paints the panels inside KWin from the same file.
 static var table := {}
 
@@ -20,7 +20,7 @@ static func colors(cfg: Dictionary) -> Dictionary:
 	res.on = Color(a[1])             # what is written on the accent
 	# The selection frame breathes between the accent and this one.
 	res.accent2 = (Color("#3ee0d6") if cfg.dark else Color("#35c2e8")) if cfg.accent == "blue" else res.accent.lerp(res.text if cfg.dark else Color.WHITE, 0.35)
-	res.danger = Color(t.warns.get(cfg.warn, t.warns.red)[side])
+	res.danger = Color(t.accents.get(cfg.accent, t.accents.blue).warn[int(cfg.dark)])
 	return res
 
 # --- soft surfaces: light from the upper left, shade to the lower right

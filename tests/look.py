@@ -23,7 +23,7 @@ for tn, th in t["themes"].items():
         c = th[side]
         for name, a, b, least in [("text/bg", c["text"], c["bg"], 4.5), ("text/card", c["text"], c["card"], 4.5), ("sub/bg", c["sub"], c["bg"], 4.5), ("sub/card", c["sub"], c["card"], 4.5)] \
                 + [(f"accent {n}/{s}", e[side][0], c[s], 3) for n, e in t["accents"].items() for s in ("bg", "card")] \
-                + [(f"warning {n}/{s}", e[side], c[s], 4.5) for n, e in t["warns"].items() for s in ("bg", "card")]:
+                + [(f"warning {n}/{s}", e["warn"][side == "dark"], c[s], 4.5) for n, e in t["accents"].items() if n in ("blue", "none") for s in ("bg", "card")]:
             r = ratio(a, b)
             if r < least:
                 print(f"{'known' if tn == 'standard' else 'FAIL '} {tn} {side} {name}: {r:.2f} < {least}")

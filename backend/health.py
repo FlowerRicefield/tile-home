@@ -16,7 +16,7 @@ import lang
 import supers
 
 EVERY, PATIENCE, SLOWER = 10, 3, 60      # seconds; tries before the user hears of it; seconds between later tries
-NAMES = {"windows": "ウィンドウの配置", "super": "Superキー", "osd": "音量と通知の表示", "panels": "クイック設定とトレイ",
+NAMES = {"windows": "ウィンドウの配置", "super": "Superキー", "osd": "音量と通知の表示", "panels": "クイック設定",
          "clips": "クリップボードの履歴", "find": "検索バー", "base": "Tile Homeの土台"}
 
 

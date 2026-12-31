@@ -49,7 +49,6 @@ import pad
 import supers
 import ring
 import th
-import tray
 
 NAME = "org.tilehome.Shell"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,8 +124,8 @@ class Shell(dbus.service.Object):
         if cmd == "find":
             self.find_open()
             return
-        if cmd in ("quick", "tray"):
-            panel_toggle("TileHomeQuick" if cmd == "quick" else "TileHomeTray")
+        if cmd == "quick":
+            panel_toggle("TileHomeQuick")
             return
         if cmd == "settings":
             say('{"ev":"settings"}')
@@ -392,17 +391,6 @@ class Shell(dbus.service.Object):
             idle(lambda: ok(s))
         threading.Thread(target=work, daemon=True).start()
 
-    @dbus.service.method(NAME, in_signature="ssi", out_signature="s", async_callbacks=("ok", "err"))
-    def Tray(self, what, key, i, ok, err):
-        def work():
-            try:
-                s = tray_answer(str(what), str(key), int(i))
-            except Exception:
-                s = {"rows": [{"type": "none", "label": lang.t("応答がありませんでした"), "enabled": False}], "key": str(key)}
-            s["dark"] = dark()
-            idle(lambda: ok(json.dumps(s, ensure_ascii=False)))
-        threading.Thread(target=work, daemon=True).start()
-
     @dbus.service.method(NAME, in_signature="ss", out_signature="s", async_callbacks=("ok", "err"))
     def Do(self, what, arg, ok, err):
         if what.startswith("note") or what == "dnd":
@@ -495,26 +483,6 @@ class Center(dbus.service.Object):
             if appid and (c == appid or appid.endswith("." + c)):
                 idle(lambda: shell.push("activate:" + w["id"]))
                 return
-
-
-def tray_answer(what, key, i):
-    """What tray.qml shows next."""
-    b = tray.connect()
-    try:
-        if what == "press" and not next((t["only"] for t in tray.items(b) if t["key"] == key), False) and tray.press(b, key):
-            return {"close": True}
-        if what == "choose":
-            tray.choose(b, key, i)
-            return {"close": True}
-        if what == "list":
-            rows = [{"type": "app", "key": t["key"], "label": t["name"], "note": t["sub"], "own": t["own"], "menu": t["menu"],
-                     "pic": "file://" + urllib.parse.quote(t["icon"]) if t["icon"] else ""} for t in tray.items(b)]
-            return {"key": "", "rows": rows or [{"type": "none", "label": lang.t("常駐しているアプリはありません"), "enabled": False}]}
-        title = what[5:] or next((t["name"] for t in tray.items(b) if t["key"] == key), "")
-        return {"key": key, "title": title, "rows": tray.menu(b, key, i)
-                or [{"type": "none", "label": lang.t("メニューはありません"), "enabled": False}]}
-    finally:
-        b.close()
 
 
 def dark():
@@ -789,7 +757,7 @@ def finish():
         effect("loadEffect", name)
     if os.path.exists(PAUSED):
         os.remove(PAUSED)
-    for name in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd", "tile-home-shell"):
+    for name in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-osd", "tile-home-shell"):
         try:
             scripting().unloadScript(name, timeout=2)
         except dbus.DBusException:
@@ -853,7 +821,7 @@ def beat(_):
 
 
 glib.g_timeout_add(10000, beat, None)
-for extra in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-tray", "tile-home-osd"):
+for extra in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-osd"):
     scripting().unloadScript(extra)
 # KWin's own animations would run on top of ours. The minimize ones could even get
 # stuck when a window is brought straight back, leaving it drawn at its old size.
@@ -871,7 +839,6 @@ look.tell_tabbox(th.CACHE)
 shell.stage = last_stage()
 load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
-load("tile-home-tray", "tray.qml")
 load("tile-home-osd", "osd.qml")
 ring.use(False)          # in case the last run ended in the middle of cursor mode
 pads.start()
@@ -893,7 +860,6 @@ def repaint():
     """Other colours were chosen. The panels carry theirs in the file, so they are loaded anew."""
     look.tell_tabbox(th.CACHE)
     load("tile-home-quick", "quick.qml")
-    load("tile-home-tray", "tray.qml")
     load("tile-home-osd", "osd.qml")
     if shell.osk:
         load("tile-home-osk", "osk.qml")
@@ -907,7 +873,6 @@ def mend_super():
 
 def mend_panels():
     load("tile-home-quick", "quick.qml")
-    load("tile-home-tray", "tray.qml")
 
 
 def mend_clips():
@@ -931,7 +896,7 @@ keeper = health.Health({
     "windows": (lambda: unwell_since(shell.next_at, shell.waiting) and keeper.loaded("tile-home-shell"), lambda: load("tile-home-shell", "shell.js")),
     "super": (lambda: not super_on or (keeper.loaded("tile-home-super") and keeper.keys_ours()), mend_super),
     "osd": (lambda: unwell_since(shell.show_at, shell.showing) and keeper.loaded("tile-home-osd"), lambda: load("tile-home-osd", "osd.qml")),
-    "panels": (lambda: keeper.loaded("tile-home-quick", "tile-home-tray") and (not shell.keys_on or keeper.loaded("tile-home-keys")),
+    "panels": (lambda: keeper.loaded("tile-home-quick") and (not shell.keys_on or keeper.loaded("tile-home-keys")),
                lambda: (mend_panels(), shell.keys_on and mode("tile-home-keys", "keys.js", True))),
     "clips": (lambda: clips_answer(), mend_clips),
     "find": (lambda: finder is not None and finder.poll() is None, mend_find),

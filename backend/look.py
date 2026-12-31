@@ -17,7 +17,7 @@ def table():
 
 
 def chosen():
-    """(theme, accent, warning colour) from the settings."""
+    """(theme, accent) from the settings."""
     d, t = {}, table()
     home = os.environ.get("TILE_HOME_FILES") or os.path.expanduser("~")
     try:
@@ -26,16 +26,16 @@ def chosen():
     except (OSError, ValueError):
         pass
     pick = lambda group, key, default: t[group].get(str(d.get(key)), t[group][default])
-    return pick("themes", "theme", "standard"), pick("accents", "accent", "blue"), pick("warns", "warn", "red")
+    return pick("themes", "theme", "standard"), pick("accents", "accent", "blue")
 
 
 def colors(side):
-    theme, accent, warn = chosen()
+    theme, accent = chosen()
     c = theme[side]
     # In the panels, whose cards have no shade of their own, a soft theme needs a little more difference.
     card = c["card"] if not theme["soft"] else {"light": "#f6f8fb", "dark": "#3d414b"}[side]
     return {"bg": c["bg"], "card": card, "ink": c["text"], "sub": c["sub"], "rail": c["line"],
-            "accent": accent[side][0], "letter": accent[side][1], "warn": warn[side]}
+            "accent": accent[side][0], "letter": accent[side][1], "warn": accent["warn"][side == "dark"]}
 
 
 def paint(source):

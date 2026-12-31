@@ -43,13 +43,13 @@ func _init(main, is_photos: bool, page: Control) -> void:
 	tab_box.position = Vector2(m.MARGIN, 150)
 	tab_box.add_theme_constant_override("separation", 8)
 	root.add_child(tab_box)
-	var send := Item.new(m, "tab", L.t("共有"))
+	var send := Item.new(m, "tab", L.t("スマホに送る"))
 	send.icon = "share"
 	send.focus_mode = Control.FOCUS_NONE
-	send.size = Vector2(150, 56)
+	send.size = Vector2(L.wide(L.t("スマホに送る"), 150, 90), 56)
 	send.pressed.connect(share_current)
 	root.add_child(send)
-	var place := func(): send.position = Vector2(root.size.x - m.MARGIN - 150, 150)
+	var place := func(): send.position = Vector2(root.size.x - m.MARGIN - send.size.x, 150)
 	root.resized.connect(place)
 	place.call()
 	if photos:
@@ -59,7 +59,7 @@ func _init(main, is_photos: bool, page: Control) -> void:
 		finder.size = Vector2(170, 56)
 		finder.pressed.connect(ask_filter)
 		root.add_child(finder)
-		var beside_it := func(): finder.position = Vector2(root.size.x - m.MARGIN - 332, 150)
+		var beside_it := func(): finder.position = Vector2(root.size.x - m.MARGIN - send.size.x - 182, 150)
 		root.resized.connect(beside_it)
 		beside_it.call()
 	scroll = m.make_scroll(root, m.MARGIN - 24, 222, m.MARGIN - 40, 78)
@@ -468,55 +468,62 @@ func menu(e: Dictionary) -> void:
 		press(entries.find(e))
 	elif e.kind == "pocket":
 		m.dialog(e.name, [[L.t("開く"), func(): show_dir(e.id), false], [L.t("ポケットの設定"), edit_pocket.bind(e), false],
-			[L.t("ポケットをなくす"), drop_pocket.bind(e), false], [L.t("閉じる"), Callable(), false]])
+			[L.t("ポケットを消す"), drop_pocket.bind(e), false], [L.t("閉じる"), Callable(), false]])
 	else:
 		file_menu(e)
 
 func file_menu(e: Dictionary) -> void:
+	# What is done often, and one way to all the rest.
+	var held := in_pocket(path) and not photos
+	var list := chosen(e)
+	var ids := list.map(func(x): return x.id)
+	var b := []
+	if clip.size() and not photos:
+		b.append([(L.t("ここに入れる（%s）") if held else L.t("ここに貼り付ける（%s）")) % short(clip.name), paste, false])
+	if list.all(func(x): return x.kind != "folder"):
+		b.append([L.t("スマホに送る"), share.bind(list), false])
+	b.append([L.t("コピー"), take.bind("copy", list), false])
+	if held:
+		b.append([L.t("ポケットから外す"), take_out.bind(list), false])      # only taken out here, never deleted
+	else:
+		if not photos:
+			b.append([L.t("移動する"), take.bind("move", list), false])
+		b.append([L.t("ポケットに入れる"), choose_pocket.bind(ids), false])
+		b.append([L.t("ごみ箱に入れる"), work.bind(ids, "trash", {}, beside(list)), true])
+	b.append([L.t("そのほか…"), more_menu.bind(e), false])
+	m.dialog(name_of(list), b)
+
+func name_of(list: Array) -> String:
+	return list[0].name if list.size() == 1 else L.t("%d個を選択中") % list.size()
+
+func more_menu(e: Dictionary) -> void:
 	var held := in_pocket(path) and not photos
 	var list := chosen(e)
 	var one := list.size() == 1
 	var ids := list.map(func(x): return x.id)
 	var b := []
-	if list.all(func(x): return x.kind != "folder"):
-		b.append([L.t("スマホに送る"), share.bind(list), false])
-		if m.cfg.phone != "" and m.cfg.phones > 1:
-			b.append([L.t("ほかのスマホに送る"), share.bind(list, true), false])
-		if one:
-			b.append([L.t("アプリで開く"), func(): m.open_file(e), false])
-	if held:
-		b.append([L.t("ポケットから外す"), take_out.bind(list), false])
-	if photos or held:
-		if one:
-			b.append([L.t("入っているフォルダーを見る"), func(): m.lib.files.reveal(e.id), false])
-		b.append([L.t("コピー"), take.bind("copy", list), false])
-	else:
-		if clip.size():
-			b.append([L.t("ここに貼り付ける（%s）") % short(clip.name), paste, false])
-		b.append([L.t("コピー"), take.bind("copy", list), false])
-		b.append([L.t("移動する"), take.bind("move", list), false])
+	if one and e.kind != "folder":
+		b.append([L.t("アプリで開く"), func(): m.open_file(e), false])
+	if one and (photos or held):
+		b.append([L.t("入っているフォルダーを見る"), func(): m.lib.files.reveal(e.id), false])
 	if one:
 		b.append([L.t("名前を変える"), func(): m.ask(L.t("新しい名前"), e.name, func(t): work([e.id], "rename", {pairs = [[e.id, t]]})), false])
 	else:
 		b.append([L.t("まとめて名前を変える"), func(): Forms.rename(m, list, func(p): work(ids, "rename", {pairs = p})), false])
 	b.append([L.t("タグとプロジェクト"), tag.bind(list), false])
-	if not held:
-		b.append([L.t("ポケットに入れる"), choose_pocket.bind(ids), false])
 	if not held and not targets(list).is_empty():
 		b.append([L.t("ほかの形式に変換"), choose_format.bind(list), false])
 	if not photos and not held:
-		b.append([L.t("ZIPで圧縮"), func(): m.toast(L.t("圧縮しています…")); work(ids, "zip"), false])
+		b.append([L.t("ZIPで圧縮"), func(): m.toast(L.t("圧縮しています…"), "busy"); work(ids, "zip"), false])
+	if m.cfg.phone != "" and m.cfg.phones > 1 and list.all(func(x): return x.kind != "folder"):
+		b.append([L.t("ほかのスマホに送る"), share.bind(list, true), false])
 	b.append([L.t("プロパティ"), func(): m.api(["files", "details", JSON.stringify({paths = ids})], func(d): if d.get("ok", false) and not m.overlay: Forms.details(m, list, d)), false])
-	b.append([L.t("選択をやめる") if marks.has(e.id) else L.t("選択する"), func(): mark(entries.find(e)), false])
-	if not photos and not held:
-		b.append([L.t("新しいフォルダーを作る"), new_folder, false])
-	var what := L.t("「%s」") % short(e.name) if one else L.t("%d個") % list.size()
-	if held and clip.size():
-		b.append([L.t("ここに入れる（%s）") % short(clip.name), paste, false])
-	if not held:      # in a pocket things are only taken out, never deleted
-		b.append([L.t("ごみ箱に入れる"), func(): m.dialog(L.t("%sをごみ箱に入れますか？") % what, [[L.t("やめる"), Callable(), false], [L.t("ごみ箱に入れる"), func(): work(ids, "trash", {}, beside(list)), true]]), true])
-	b.append([L.t("閉じる"), Callable(), false])
-	m.dialog(e.name if one else L.t("%d個を選択中") % list.size(), b)
+	if m.has_pad():
+		# With a mouse and keyboard: Ctrl+click or a rectangle, and Ctrl+Shift+N.
+		b.append([L.t("選択を外す") if marks.has(e.id) else L.t("選択する"), func(): mark(entries.find(e)), false])
+		if not photos and not held:
+			b.append([L.t("新しいフォルダーを作る"), new_folder, false])
+	m.dialog(L.t("ほかの操作（%s）") % short(name_of(list)), b)
 
 func edit_pocket(e: Dictionary, done := Callable()) -> void:
 	m.api(["files", "known", "{}"], func(k):
@@ -524,7 +531,7 @@ func edit_pocket(e: Dictionary, done := Callable()) -> void:
 			Forms.pocket(m, e, k, func(d):
 				m.api(["files", "pocket-save", JSON.stringify(d)], func(r):
 					if not r.get("ok", false):
-						m.toast(r.get("error", L.t("うまくいきませんでした")))
+						m.toast(r.get("error", L.t("うまくいきませんでした。もう一度試してください")), "error")
 					elif done.is_valid():
 						done.call(r)
 					else:
@@ -532,9 +539,9 @@ func edit_pocket(e: Dictionary, done := Callable()) -> void:
 						show_dir(path))))
 
 func drop_pocket(e: Dictionary) -> void:
-	m.dialog(L.t("ポケットをなくしますか？（中のファイルは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("ポケットをなくす"), func():
+	m.dialog(L.t("ポケットを消します（中のファイルは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("ポケットを消す"), func():
 		m.api(["files", "pocket-drop", JSON.stringify({id = e.id})], func(r):
-			m.toast(L.t("ポケットをなくしました。ファイルはそのままです") if r.get("ok", false) else r.get("error", L.t("うまくいきませんでした")))
+			m.toast(L.t("ポケットを消しました。ファイルはそのままです") if r.get("ok", false) else r.get("error", L.t("うまくいきませんでした。もう一度試してください")), "done" if r.get("ok", false) else "error")
 			show_dir(POCKETS)), false]])
 
 func choose_pocket(ids: Array) -> void:
@@ -565,11 +572,7 @@ func put(p: Dictionary, ids: Array) -> void:
 	m.dialog(L.t("どれを付けますか？"), b)
 
 func take_out(list: Array) -> void:
-	var go := work.bind(list.map(func(x): return x.id), "take", {id = path}, beside(list))
-	if list.any(func(x): return x.kind == "folder"):
-		m.dialog(L.t("フォルダーの中身からも外しますか？（ファイルは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("ポケットから外す"), go, false]])
-	else:
-		go.call()
+	work(list.map(func(x): return x.id), "take", {id = path}, beside(list))
 
 func tag(list: Array) -> void:
 	m.api(["files", "known", "{}"], func(k):
@@ -586,7 +589,7 @@ func choose_format(list: Array) -> void:
 	var b := []
 	for t in targets(list):
 		b.append([t[1], func():
-			m.toast(L.t("%sに変換しています…") % t[0].to_upper())
+			m.toast(L.t("%sに変換しています…") % t[0].to_upper(), "busy")
 			work(list.map(func(x): return x.id), "convert", {to = t[0]}), false])
 	b.append([L.t("やめる"), Callable(), false])
 	m.dialog(L.t("どの形式に変換しますか？"), b)
@@ -602,15 +605,15 @@ func share_current() -> void:
 	elif f is Item and f.kind == "file":
 		share([f.data])
 	else:
-		m.toast(L.t("送るファイルを選んでください"))
+		m.toast(L.t("送るファイルを選んでください"), "note")
 
 func share(e: Array, ask := false) -> void:
 	if e.any(func(x): return x.kind in ["folder", "pocket", "new"]):
-		m.toast(L.t("フォルダーは送れません。中のファイルを選んでください"))
+		m.toast(L.t("フォルダーは送れません。中のファイルを選んでください"), "note")
 		return
 	if m.cfg.phone != "" and not ask:
 		# Always the same phone: one press is enough.
-		m.toast(L.t("スマホを探しています…"))
+		m.toast(L.t("スマホを探しています…"), "busy")
 		m.api(["phones"], func(d):
 			var list: Array = d.get("devices", [])
 			for p in list:
@@ -652,15 +655,15 @@ func choose_phone(e: Array, list: Array) -> void:
 		m.dialog(L.t("登録するスマホを選んでください"), b)
 	else:
 		m.dialog(L.t("スマホが見つかりません"), b)
-		m.toast(L.t("スマホでKDE Connectを開き、同じWi-Fiにつないでください"))
+		m.toast(L.t("スマホでKDE Connectを開き、同じWi-Fiにつないでください"), "note")
 
 func send(e: Array, p: Dictionary, at := 0) -> void:
-	m.toast(L.t("%s に送っています…%s") % [p.name, L.t("（%d / %d）") % [at + 1, e.size()] if e.size() > 1 else ""])
+	m.toast(L.t("%s に送っています…%s") % [p.name, L.t("（%d / %d）") % [at + 1, e.size()] if e.size() > 1 else ""], "busy")
 	m.api(["share", p.id, e[at].id], func(d):
 		if d.get("ok", false) and at + 1 < e.size():
 			send(e, p, at + 1)
 			return
-		m.toast(L.t("%s へ送信しました。スマホの通知を確認してください") % p.name if d.get("ok", false) else L.t("送れませんでした。スマホの接続を確かめてください")))
+		m.toast(L.t("%s へ送信しました。スマホの通知を確認してください") % p.name if d.get("ok", false) else L.t("送れませんでした。スマホの接続を確かめてください"), "done" if d.get("ok", false) else "error"))
 
 func pair(e: Array, p: Dictionary) -> void:
 	m.dialog(L.t("スマホの画面で許可してください"), [[L.t("やめる"), Callable(), false]])
@@ -673,7 +676,7 @@ func pair(e: Array, p: Dictionary) -> void:
 				p.share = true
 				choose_phone(e, [p])
 			else:
-				m.toast(L.t("登録できませんでした")))
+				m.toast(L.t("登録できませんでした。スマホの画面を確かめてください"), "error"))
 	await m.get_tree().create_timer(1.2).timeout
 	m.api(["pair-code", p.id], func(d):
 		if m.overlay == o and d.get("code", "") != "":
@@ -717,7 +720,7 @@ func take(op: String, list: Array) -> void:
 	marks.clear()
 	show_marks()
 	if op == "move":
-		m.toast(L.t("入れたいフォルダーを開いて、メニューから「ここに貼り付ける」を選んでください"))
+		m.toast(L.t("入れたいフォルダーを開いて、メニューから「ここに貼り付ける」を選んでください"), "note")
 		return
 	# On the real clipboard too, for other apps and the suggestions while typing.
 	m.api(["clips", "files", JSON.stringify({paths = clip.paths})], func(d):
@@ -730,7 +733,7 @@ func paste() -> void:
 	if in_pocket(path):
 		put(pocket, c.paths)
 		return
-	m.toast(L.t("貼り付けています…"))
+	m.toast(L.t("貼り付けています…"), "busy")
 	work(c.paths, c.op, {to = path})
 
 func copy_current() -> void:
@@ -750,11 +753,11 @@ func paste_outside() -> void:
 		if clip.size() and (found.is_empty() or found == clip.paths):
 			paste()               # our own, which may also be a move
 		elif found.is_empty():
-			m.toast(L.t("コピーしたファイルがありません"))
+			m.toast(L.t("コピーしたファイルがありません"), "note")
 		elif in_pocket(path):
 			put(pocket, found)
 		else:
-			m.toast(L.t("貼り付けています…"))
+			m.toast(L.t("貼り付けています…"), "busy")
 			work(found, "copy", {to = path}))
 
 func new_folder() -> void:
@@ -769,14 +772,20 @@ func call_files(args: Array, op: String, focus: String) -> void:
 	var here := path
 	m.api(args, func(d):
 		if not d.get("ok", false):
-			m.toast(d.get("error", L.t("うまくいきませんでした")))
+			m.toast(d.get("error", L.t("うまくいきませんでした。もう一度試してください")), "error")
 			return
-		var t: String = {trash = L.t("ごみ箱に入れました"), rename = L.t("名前を変えました"), mkdir = L.t("フォルダーを作りました"), copy = L.t("コピーしました"), move = L.t("移動しました"), zip = L.t("ZIPにまとめました"), convert = L.t("変換しました"), label = L.t("タグを保存しました"), put = L.t("ポケットに入れました"), take = L.t("ポケットから外しました。ファイルは元の場所にあります")}[op]
+		var t: String = {restore = L.t("元に戻しました"), relabel = L.t("元に戻しました"), trash = L.t("ごみ箱に入れました"), rename = L.t("名前を変えました"), mkdir = L.t("フォルダーを作りました"), copy = L.t("コピーしました"), move = L.t("移動しました"), zip = L.t("ZIPにまとめました"), convert = L.t("変換しました"), label = L.t("タグを保存しました"), put = L.t("ポケットに入れました"), take = L.t("ポケットから外しました。ファイルは元の場所にあります")}[op]
 		if int(d.get("count", 1)) > 1:
-			t = {trash = L.t("%d個をごみ箱に入れました"), rename = L.t("%d個の名前を変えました"), mkdir = L.t("%d個のフォルダーを作りました"), copy = L.t("%d個をコピーしました"), move = L.t("%d個を移動しました"), zip = L.t("%d個をZIPにまとめました"), convert = L.t("%d個を変換しました"), label = L.t("%d個のタグを保存しました"), put = L.t("%d個をポケットに入れました"), take = L.t("%d個をポケットから外しました。ファイルは元の場所にあります")}[op] % d.count
+			t = {restore = L.t("%d個を元に戻しました"), relabel = L.t("%d個を元に戻しました"), trash = L.t("%d個をごみ箱に入れました"), rename = L.t("%d個の名前を変えました"), mkdir = L.t("%d個のフォルダーを作りました"), copy = L.t("%d個をコピーしました"), move = L.t("%d個を移動しました"), zip = L.t("%d個をZIPにまとめました"), convert = L.t("%d個を変換しました"), label = L.t("%d個のタグを保存しました"), put = L.t("%d個をポケットに入れました"), take = L.t("%d個をポケットから外しました。ファイルは元の場所にあります")}[op] % d.count
 		if int(d.get("failed", 0)) > 0:
 			t += L.t("（%d個はできませんでした）") % d.failed
-		m.toast(t)
+		var back := Callable()
+		var way: Array = d.get("undo", [])
+		if way.size() and op == "trash":
+			back = call_files.bind(["files", "restore", JSON.stringify({pairs = way})], "restore", "")
+		elif way.size() and op == "take":
+			back = call_files.bind(["files", "relabel", JSON.stringify({was = way})], "relabel", way[0][0])
+		m.toast(t, "note" if int(d.get("failed", 0)) > 0 else "done", back)
 		if op != "label":
 			marks.clear()
 		if m.overlay and m.lib.get(m.page) == self:
@@ -950,7 +959,7 @@ func show_picture(i: int, d: int) -> void:
 			return
 		var t: Texture2D = m.load_pic(r.get("files", {}).get(e.id, ""))
 		if not t:
-			m.toast(L.t("この画像は表示できません"))
+			m.toast(L.t("この画像は表示できません"), "error")
 			return
 		if d == 0:
 			await root.get_tree().create_timer(0.25).timeout

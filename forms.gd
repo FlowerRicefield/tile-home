@@ -236,7 +236,7 @@ static func pocket(m, e: Dictionary, known: Dictionary, done: Callable) -> void:
 	var title := field(m, p, Rect2(60, 674, 1040, 76), e.get("name", ""), L.t("空のままなら、プロジェクトやタグと同じ名前になります"))
 	var ok := func():
 		if split_tags(proj.text).is_empty() and split_tags(tags.text).is_empty():
-			m.toast(L.t("プロジェクトかタグを1つ以上入れてください"))
+			m.toast(L.t("プロジェクトかタグを1つ以上入れてください"), "note")
 			return
 		m.close_overlay()
 		done.call({id = e.get("id", ""), name = title.text, projects = proj.text, tags = tags.text, all = how.all})
@@ -381,7 +381,7 @@ static func template(m, e: Dictionary, text: String, done: Callable) -> void:
 	var ok := func():
 		var a := {title = title.text.strip_edges(), reading = reading.text.strip_edges(), text = body.text if words_too else ""}
 		if words_too and a.text.strip_edges() == "":
-			m.toast(L.t("貼り付ける文章を入れてください"))
+			m.toast(L.t("貼り付ける文章を入れてください"), "note")
 			return
 		if a.title == "":
 			a.title = a.text.strip_edges().get_slice("\n", 0).left(30) if words_too else e.name

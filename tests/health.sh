@@ -12,7 +12,7 @@ wins(){ N=$(date +%s%N); echo "for (const w of workspace.stackingOrder) if (w.no
 	grep -a "ST$N " $T/kwin.log | sed "s/.*ST$N //" | paste -sd'|'; }
 front(){ wins | tr '|' '\n' | grep '\*' | cut -d' ' -f1; }
 kwrite >/dev/null 2>&1 & sleep 5; is "app in front" "$(pg) $(front)" "stage kwrite*"; W=$(wins)
-for s in shell osd quick tray keys super; do
+for s in shell osd quick keys super; do
 	sc unloadScript $s >/dev/null; until_ 40 "[ \$(sc isScriptLoaded $s) = true ]" && echo "ok   $s back after $i s" || echo "FAIL $s stays away"
 done; sleep 2
 is "still in front, same place" "$(pg) $(wins)" "stage $W"
@@ -35,6 +35,6 @@ v key+125 key-125 wait:1.8; is "Super works" "$(pg)" home; v key+125 key-125 wai
 kcalc >/dev/null 2>&1 & sleep 4; v key+125 key+17 key-17 key-125 wait:1.5 move:1100,200 click wait:3; s h2; W=$(wins)
 U=$(ui); kill -9 $U; sleep 13; is "window crashed: opened again" "$([ -n "$(ui)" ] && [ "$(ui)" != "$U" ] && echo new)" new; s h3; is "  the pair is back" "$(wins)" "$W"
 U=$(ui); kill -STOP $U; v key+125 key-125; sleep 22; is "window hung: Super gets a new one" "$([ -n "$(ui)" ] && [ "$(ui)" != "$U" ] && echo new)" new; s h4
-sleep 5; v key+125 key+23 key-23 key-125 wait:1.5; for n in 1 2 3 4 5; do v key+108 key-108 wait:.4; done; v key+106 key-106 wait:.5 key+28 key-28 wait:5; s h5
+sleep 5; v key+125 key+23 key-23 key-125 wait:1.5; for n in 1 2 3 4 5 6 7 8; do v key+108 key-108 wait:.4; done; v key+106 key-106 wait:.5 key+28 key-28 wait:5; s h5
 cat $TILE_HOME_CACHE/mended | cut -d' ' -f2 | sort | uniq -c | paste -sd' '
-v key+1 key-1 wait:.5; pkill -TERM -f "^/bin/sh $R/bin/tile-home$"; sleep 5; is "asked to end: it does" "$(ui)" ""; wins; grep -vE "health:|started" $L | tail
+v key+1 key-1 wait:.5; kill -TERM $G; sleep 5; is "asked to end: it does" "$(ui)" ""; wins; grep -vE "health:|started" $L | tail
