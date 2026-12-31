@@ -286,6 +286,12 @@ class Shell(dbus.service.Object):
             self.find_wanted = False
             self.find_open()
 
+    @dbus.service.method(NAME, in_signature="s")
+    def FindState(self, on):
+        """The grip between two apps lies above everything, so also above the search bar."""
+        if self.line["on"]:
+            self.show(t="line", dark=dark(), **{**self.line, "on": on != "1"})
+
     @dbus.service.method(NAME, in_signature="s", out_signature="s", async_callbacks=("ok", "err"))
     def Find(self, q, ok, err):
         def work():

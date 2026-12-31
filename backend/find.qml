@@ -69,7 +69,7 @@ Window {
         open = true;
         input.forceActiveFocus();
     }
-    onOpenChanged: if (!open) gone.restart()
+    onOpenChanged: { call("FindState", [open ? "1" : "0"]); if (!open) gone.restart(); }
     Timer { id: gone; interval: 130; onTriggered: win.visible = false }
 
     readonly property string words: (input.text.slice(0, input.cursorPosition) + input.preeditText + input.text.slice(input.cursorPosition)).trim()
