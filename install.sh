@@ -10,7 +10,7 @@ G="${GODOT:-$HOME/.local/bin/godot}"
 test -s build/tile-home.pck
 install -m644 build/tile-home.pck "$D/tile-home.pck.new" && mv "$D/tile-home.pck.new" "$D/tile-home.pck"
 ln -sfn "$(readlink -f "$G")" "$D/tile-home.bin"
-install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/tray.py backend/tray.qml backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/clips.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
+install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/find.py backend/find.qml backend/tray.py backend/tray.qml backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/clips.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
 install -m755 bin/tile-home "$HOME/.local/bin/tile-home"
 cat > "$A/tile-home.desktop" <<EOF
 [Desktop Entry]
@@ -39,6 +39,11 @@ if pkg-config --exists Fcitx5Core 2>/dev/null && command -v g++ >/dev/null; then
 	else
 		echo "suggestions while typing were not built"
 	fi
+fi
+# Questions from the search bar: a plugin for the Hermes desktop app, if that is used here.
+if [ -d "$HOME/.hermes/desktop-plugins" ]; then
+	mkdir -p "$HOME/.hermes/desktop-plugins/tile-home-ask"
+	install -m644 hermes/plugin.js "$HOME/.hermes/desktop-plugins/tile-home-ask/plugin.js"
 fi
 # Alt+Tab look (KWin keeps handling the keys)
 # A running KWin keeps using a layout it has loaded, so each version gets its own name.

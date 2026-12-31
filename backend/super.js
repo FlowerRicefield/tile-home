@@ -6,6 +6,7 @@ function add(name, text, command) {
 add("Super", "ホーム / 直前のアプリ（2回: すべてのアプリ）", "toggle");
 add("Tasks", "開いているアプリ", "tasks");
 add("Close", "アプリを閉じる", "closecur");
+add("Find", "さがす", "find");
 add("Files", "ファイル", "page:files");
 add("Photos", "ギャラリー", "page:photos");
 add("Clips", "クリップボード", "page:clips");

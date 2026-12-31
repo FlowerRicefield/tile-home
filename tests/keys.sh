@@ -14,4 +14,4 @@ for d in .05 .12 .2; do two $d; is "twice at home with an app open ($d)" apps; s
 kcalc >/dev/null 2>&1 & sleep 4; sup "" 1.8; sup "" 1.8; is "two apps" stage; grep -a '"ev":"stage"' $T/app.log | tail -1 | grep -o '"title":"[^"]*"'
 sup 18 2; sup "" 1.8; sup "" 1.8; is "files used last" files; sup "" 1.8
 press(){ echo "k $1 1" >&9; sleep .08; echo "k $1 0" >&9; sleep ${2:-1.8}; }
-press 317; press 316; is "pad home" files; press 316 .1; press 316; is "pad home twice" apps
+press 317; press 316; is "pad home" files; press 317 .02; press 316 .02; press 317 .02; press 316; is "pad home twice" apps

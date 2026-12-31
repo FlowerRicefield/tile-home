@@ -2,6 +2,7 @@
 # Clipboard history and the suggestions while typing, with the real fcitx5 and Mozc in a private
 # virtual KWin (own dictionary, own clipboard):  bash tests/typing.sh
 # In Electron apps (Obsidian, Hermes):  bash tests/typing.sh electron
+# In the search bar:  bash tests/typing.sh find
 cd "$(dirname "$0")/.."; R=$PWD
 if [ -z "$INNER" ]; then
 	T=$(mktemp -d "${TMPDIR:-$HOME/.cache}/typing.XXXX"); mkdir -p $T/run $T/data/fcitx5/addon $T/config/fcitx5 $T/cache $T/home; chmod 700 $T/run
@@ -13,7 +14,7 @@ if [ -z "$INNER" ]; then
 	KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 timeout 220 dbus-run-session -- kwin_wayland --virtual --width 1920 --height 1080 \
 	--xwayland --no-lockscreen --socket wayland-typing --exit-with-session "env WAYLAND_DISPLAY=wayland-typing bash $R/tests/typing.sh" > $T/kwin.log 2>&1
 	cat $T/result; echo "logs: $T"
-	for p in $(pgrep -u "$(id -u)" 'fcitx5|mozc_server|kwrite|python3|electron'); do   # Mozc's server outlives its session
+	for p in $(pgrep -u "$(id -u)" 'fcitx5|mozc_server|kwrite|python3|electron|qml'); do   # Mozc's server outlives its session
 		tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$T/run" && kill $p; done 2>/dev/null
 	exit
 fi
@@ -29,6 +30,7 @@ alt(){ $V key+56 key+$1 key-$1 key-56 wait:.8; }
 ctl(){ $V key+29 key+$1 key-$1 key-29 wait:.6; }
 save(){ ctl 31; }
 new(){ ctl 30; k 14; }              # select all, delete
+[ $INNER = find ] && { . tests/find_typing.sh; exit; }
 [ $INNER = electron ] && { . tests/typing_electron.sh; exit; }
 echo > $T/home/memo.md; kwrite $T/home/memo.md >/dev/null 2>&1 & sleep 5; $V move:900,500 click wait:.4; new
 

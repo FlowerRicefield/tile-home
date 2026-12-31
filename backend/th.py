@@ -257,6 +257,8 @@ def expand_exec(e, path):
 
 
 def launch(path):
+    if os.environ.get("TILE_HOME_FILES") and "hermes" in os.path.basename(path):
+        return {"ok": False}      # test sandbox: never start the real one
     e = read_desktop(path)
     if not e:
         return {"ok": False, "error": "not found"}
@@ -608,6 +610,16 @@ def known_apps():
     if _apps is None or time.time() - _apps_at > 300:
         _apps, _apps_at = list_apps(), time.time()
     return _apps
+
+
+_steam, _steam_at = [], 0
+
+
+def list_steam_known():
+    global _steam, _steam_at
+    if time.time() - _steam_at > 60:
+        _steam, _steam_at = list_steam(), time.time()
+    return _steam
 
 
 def is_game(cls, full):

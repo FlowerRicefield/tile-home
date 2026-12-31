@@ -68,6 +68,14 @@
 - Super（パッドはホームボタン）: アプリやほかのページからはホームへ、ホームではさっきまで使っていたアプリ（またはファイル、ギャラリー）へ戻る（`home_key`）。0.4秒以内に2回で、どこからでもすべてのアプリ（`shell.py` の `push`）。1回目はすぐ動き、2回目で行き先が変わる。`Super+Tab`: 開いているアプリ、もう一度でもとの画面。
 - メニューや確認の窓は、外側を押すと閉じる（`show_overlay`）。書きかけの入力欄があるときだけ閉じない。確認は `tests/outside.sh`。
 
+## 検索バー（Super+F）
+
+- `backend/find.qml` は `shell.py` が起動時に用意して待たせておく別プロセス（Qtの `qml`、layer-shell）。KWinの中に作る窓（`quick.qml` など）では日本語が打てないため。層は Top（Overlay だと変換候補が後ろに隠れる）。全画面のアプリの上だけ Overlay。
+- 探すのは `backend/find.py`。アプリ（英語名とキーワードも）、ホームの下のファイルとフォルダー（`fd` があれば毎回その場で探す。隠しファイルと `node_modules` などは除く）、ウェブ、Hermes。検索サイトは `config.json` の `search_url` で変えられる。
+- 選んだものは `main.gd` の `found` が開く。Enter: 開く、Shift+Enter: 入っているフォルダー、Ctrl+Enter: Hermesに聞く。
+- Hermesへは `hermes/plugin.js`（Hermesデスクトップのプラグイン。`install.sh` が入れる）が受け取り、新しいチャットで送る。受け渡しのファイルは本人だけが読め、受け取ったらすぐ空にする。90秒受け取られなければ消して知らせる。
+- 確認は `bash tests/sandbox.sh tests/find.sh`、`bash tests/typing.sh find`、`node tests/hermes_plugin.mjs`。
+
 ## 縦スクロール
 
 - 縦に動くページは全部 `glide.gd`（`make_scroll`）。ホイール、タッチパッド、選択の移動は目的地を変えるだけで、位置は毎コマ追いかける。1目盛りの量は `NOTCH`、追いつく速さは `PULL`。

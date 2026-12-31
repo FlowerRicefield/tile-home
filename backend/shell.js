@@ -173,8 +173,14 @@ function hover() {
 }
 
 function embed(w) {
-    if (paused || w.fullScreen || w.move || w.resize) return;
+    if (paused || w.move || w.resize) return;
     const g = w.frameGeometry, k = id(w);
+    if (w.fullScreen) {
+        // Only the one in use is in front by itself: with the search bar open, home would cover it.
+        if (!saved[k]) saved[k] = {border: w.noBorder, above: w.keepAbove, max: 0, x: g.x, y: g.y, width: g.width, height: g.height};
+        w.keepAbove = true;
+        return;
+    }
     if (!saved[k]) saved[k] = {border: w.noBorder, above: w.keepAbove, max: w.maximizeMode, x: g.x, y: g.y, width: g.width, height: g.height};
     if (!w.noBorder) w.noBorder = true;
     w.keepAbove = true;

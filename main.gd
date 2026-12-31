@@ -13,7 +13,7 @@ const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4
 const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
 const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
-const KEYS := [["Super", "ホーム（もう一度ですべてのアプリ）"], ["Super + Tab", "開いているアプリ"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
+const KEYS := [["Super", "ホーム（ホームではさっきのアプリに戻る）"], ["Super を2回", "すべてのアプリ"], ["Super + F", "アプリ・ファイル・ウェブをさがす、Hermesに聞く"], ["Super + Tab", "開いているアプリ"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
 	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + V", "クリップボード（選ぶとその場に貼り付け）"], ["Alt + 1〜3", "入力中に出た候補を貼り付け"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
 	["Super + Space", "拡大 / 戻す"], ["Super + W", "2つ並べる / やめる"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 戻す"], ["Super + ↓", "小さくする / ホーム"],
 	["Alt + W", "ホームに戻る"], ["Alt + Q", "使っているアプリを終了"], ["Alt + Tab", "アプリの切り替え（そのままQで終了）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
@@ -119,6 +119,7 @@ var came_from := ""          # page to return to when a file's app is closed
 var toast_box: Control
 var quick_hit := Rect2()
 var tray_hit := Rect2()
+var find_hit := Rect2()
 var hint_hits := []
 var subs := []                # open detail pages: [title, builder]
 var windows := []             # open windows, each with its matching app
@@ -379,6 +380,8 @@ func hint_at(p: Vector2) -> Callable:
 		return cmd.bind("quick")
 	if top.visible and tray_hit.has_point(p):
 		return cmd.bind("tray")
+	if top.visible and find_hit.has_point(p):
+		return cmd.bind("find")
 	if not hints.visible:
 		return Callable()
 	for h in hint_hits:
@@ -801,6 +804,50 @@ func open_tile(i: int) -> void:
 		quiet = true
 		tiles[i].grab_focus()
 		launch(a)
+
+func found(e: Dictionary) -> void:
+	# Something was chosen in the search bar (find.qml), over an app or over one of our pages.
+	if overlay:
+		close_overlay()
+	var a: Dictionary = by_id.get(browser if e.what == "web" else e.id, {})
+	if e.what == "file":
+		if e.where or e.kind == "folder":
+			if e.front:
+				cmd("home")
+			if page == "stage":
+				leave_stage(false)
+			# reveal() opens the folder that something is in.
+			lib.files.reveal(e.id if e.where else e.id.path_join("."))
+			return
+		if e.front:
+			await go_home()
+		if lib.files.icons.is_empty():
+			api(["places"], func(d): lib.files.icons = d.get("icons", {}))
+		if page != "stage":
+			open_file({id = e.id, name = e.title, kind = e.kind})
+		return
+	var url: String = e.id if e.what == "web" else ""
+	if a.is_empty():
+		if url != "":
+			open(url)
+		return
+	var ids := windows_of(a.id)
+	if url != "" and ids.size():
+		open(url)                    # a new tab there
+		url = ""
+	if e.front and page == "stage" and ids.size():
+		if not stage_id in ids:
+			cmd("activate:" + ids[0])
+		return
+	if e.front or page == "stage":
+		await go_home()
+	launch(a, false, url)
+
+func go_home() -> void:
+	cmd("home")
+	if page == "stage":
+		leave_stage(false)
+	await get_tree().create_timer(FLY).timeout
 
 func windows_of(app_id: String) -> Array:
 	return windows.filter(func(w): return w.app.get("id", "") == app_id).map(func(w): return w.id)
@@ -1557,6 +1604,10 @@ func on_shell(e: Dictionary) -> void:
 				cmd("page:" + opened)
 		"again":
 			home_key()
+		"found":
+			found(e)
+		"toast":
+			toast(e.text)
 		"list":
 			refresh_windows()
 		"desktop":
@@ -1705,17 +1756,20 @@ func smear(c: Item, from: Rect2, to: Rect2, time: float) -> void:
 	c.reparent(g, false)
 	var tw := g.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_method(func(v: float): mat.set_shader_parameter("amount", v), blur_amount(), 0.0, time)
+	var id := c.get_instance_id()
 	tw.tween_callback(func():
-		if is_instance_valid(c) and c.get_parent() == g:
+		var it: Item = instance_from_id(id) if is_instance_id_valid(id) else null
+		if it and it.get_parent() == g:
 			var at := g.get_index()
-			c.reparent(home, false)
-			home.move_child(c, at)
+			it.reparent(home, false)
+			home.move_child(it, at)
 		g.queue_free())
 
 func fly(tw: Tween, c: Item, from: Rect2, to: Rect2, time: float) -> void:
 	place(c, from)
 	smear(c, from, to, time)
-	tw.tween_method(func(k: float): if is_instance_valid(c): place(c, Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, time)
+	var id := c.get_instance_id()       # the card may be replaced on the way
+	tw.tween_method(func(k: float): if is_instance_id_valid(id): place(instance_from_id(id), Rect2(from.position.lerp(to.position, k), from.size.lerp(to.size, k))), 0.0, 1.0, time)
 
 # --- two apps side by side
 
@@ -2294,9 +2348,10 @@ func show_overlay(n: String) -> void:
 	add_child(overlay)
 	if n == "Dialog":
 		var o := overlay
+		var o_id := o.get_instance_id()
 		var fields := func(): return (o.find_children("*", "LineEdit", true, false) + o.find_children("*", "TextEdit", true, false)).map(func(f): return f.text)
 		var was := []
-		get_tree().process_frame.connect(func(): if is_instance_valid(o): was.append_array(fields.call()), CONNECT_ONE_SHOT)
+		get_tree().process_frame.connect(func(): if is_instance_id_valid(o_id): was.append_array(fields.call()), CONNECT_ONE_SHOT)
 		o.gui_input.connect(func(e):
 			# A click beside it closes it, unless something typed would be lost.
 			if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and overlay == o and fields.call() == was:
@@ -2458,6 +2513,9 @@ func draw_top() -> void:
 	x -= 54
 	top.draw_texture_rect(Icons.tex("tray"), Rect2(x, 66, 38, 38), false, col.text)
 	tray_hit = Rect2(x - 14, 50, 58, 70)
+	x -= 54
+	top.draw_texture_rect(Icons.tex("find"), Rect2(x, 66, 38, 38), false, col.text)
+	find_hit = Rect2(x - 14, 50, 58, 70)
 	if cursor_on:
 		x -= 72
 		top.draw_circle(Vector2(x + 19, 85), 30, col.accent, true, -1, true)

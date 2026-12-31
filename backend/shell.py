@@ -21,6 +21,7 @@ import dbus.mainloop.glib
 import dbus.service
 
 import notes
+import find
 import pad
 import supers
 import ring
@@ -76,6 +77,7 @@ class Shell(dbus.service.Object):
         self.osk = False
         self.page = "home"
         self.super_at = 0
+        self.find_ready = self.find_wanted = False
         self.keys_on = None
         self.line = {"on": False, "rects": []}
 
@@ -92,6 +94,9 @@ class Shell(dbus.service.Object):
                 say('{"ev":"again"}')
                 return
             cmd = "home"
+        if cmd == "find":
+            self.find_open()
+            return
         if cmd in ("quick", "tray"):
             panel_toggle("TileHomeQuick" if cmd == "quick" else "TileHomeTray")
             return
@@ -255,6 +260,57 @@ class Shell(dbus.service.Object):
     def Show(self, ok, err):
         self.showing = ok
         self.flush_show()
+
+    # The search bar (find.qml) runs in its own process, started on first use and kept.
+    @dbus.service.signal(NAME, signature="s")
+    def FindOpen(self, s):
+        pass
+
+    def find_open(self):
+        global finder
+        if finder and finder.poll() is None and self.find_ready:
+            self.FindOpen(json.dumps({"dark": dark(), "full": bool(self.front and self.front[1])}))
+            return
+        self.find_wanted = True
+        if not finder or finder.poll() is not None:
+            finder_start()
+
+    @dbus.service.method(NAME)
+    def FindReady(self):
+        self.find_ready = True
+        if self.find_wanted:
+            self.find_wanted = False
+            self.find_open()
+
+    @dbus.service.method(NAME, in_signature="s", out_signature="s", async_callbacks=("ok", "err"))
+    def Find(self, q, ok, err):
+        def work():
+            try:
+                s = json.dumps(find.find(str(q)), ensure_ascii=False)
+            except Exception as e:
+                print("find:", repr(e), file=sys.stderr, flush=True)
+                s = "[]"
+            s = s.encode("utf-8", "replace").decode()
+            idle(lambda: ok(s))
+        threading.Thread(target=work, daemon=True).start()
+
+    @dbus.service.method(NAME, in_signature="s")
+    def FindDo(self, s):
+        e = json.loads(s)
+        if e["what"] == "ai":
+            a = find.hermes()
+            if not a:
+                return
+            path = find.ask(e["text"])
+            e["id"] = a["id"]
+
+            def check(_):
+                if os.path.exists(path):          # nobody took it: do not send it much later
+                    os.remove(path)
+                    say('{"ev":"toast","text":"Hermesに送れませんでした"}')
+                return 0
+            after(90000, check)
+        say(json.dumps({**e, "ev": "found", "front": self.front is not None or self.away}, ensure_ascii=False))
 
     # The quick settings panel (quick.qml). Slow work runs on a thread so that KWin's
     # window commands are never held up by it.
@@ -510,6 +566,21 @@ def effect(method, name):
         return False
 
 
+finder = None
+
+
+def finder_start():
+    global finder
+    shell.find_ready = False
+    qml = next((p for p in ("/usr/lib/qt6/bin/qml", "/usr/lib64/qt6/bin/qml") if os.path.exists(p)), "qml6")
+    env = {**os.environ, "QT_WAYLAND_DISABLE_WINDOWDECORATION": "1", "QT_FORCE_STDERR_LOGGING": "1", "QT_QUICK_CONTROLS_STYLE": "Basic"}
+    env.pop("QT_WAYLAND_SHELL_INTEGRATION", None)
+    try:
+        finder = subprocess.Popen(["setpriv", "--pdeathsig", "TERM", qml, os.path.join(HERE, "find.qml")], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    except OSError as e:
+        print("find.qml:", e, file=sys.stderr, flush=True)
+
+
 def super_key(on):
     """Hand the Super key to Tile Home, or back to KDE."""
     global super_on
@@ -607,6 +678,8 @@ def finish():
             scripting().unloadScript(name, timeout=2)
         except dbus.DBusException:
             pass
+    if finder and finder.poll() is None:
+        finder.terminate()
     os._exit(0)
 
 
@@ -678,4 +751,5 @@ threading.Thread(target=read_stdin, daemon=True).start()
 threading.Thread(target=keep_clips, daemon=True).start()
 if not os.environ.get("TILE_HOME_FILES") or os.environ.get("TILE_HOME_WATCH"):
     threading.Thread(target=watch_apps, daemon=True).start()
+after(4000, lambda _: 0 if finder else finder_start() or 0)     # ready before it is first asked for
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))
