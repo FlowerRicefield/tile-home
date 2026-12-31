@@ -18,6 +18,7 @@ import sys
 import time
 
 import files
+import lang
 import wm
 
 HOME = os.path.expanduser("~")
@@ -78,7 +79,7 @@ def read_desktop(path):
 
 
 def loc(entry, key):
-    for k in (key + "[ja_JP]", key + "[ja]", key):
+    for k in (key + "[ja_JP]", key + "[ja]", key) if lang.current() == "ja" else (key,):
         if entry.get(k):
             return entry[k]
     return ""
@@ -591,10 +592,10 @@ def sink_label(s):
     port = next((p for p in s.get("ports", []) if p.get("name") == s.get("active_port")), {})
     screen = re.search(r"\[([^\]]+)\]\s*$", d)
     if "hdmi" in s.get("name", "") or port.get("type") == "HDMI":
-        return ("モニター（%s）" % screen.group(1) if screen else "モニター"), "monitor"
+        return (lang.t("モニター（%s）") % screen.group(1) if screen else lang.t("モニター")), "monitor"
     short = re.sub(r"\s*(アナログ|デジタル)?(ステレオ|サラウンド|モノ).*$|\s*(Analog|Digital) Stereo.*$", "", d).strip() or d
     if "iec958" in s.get("name", ""):
-        short += "（デジタル）"
+        short += lang.t("（デジタル）")
     kind = port.get("type", "")
     head = kind in ("Headphones", "Headset") or re.search(r"head|bluez|lightspeed|wireless", d + s.get("name", ""), re.I)
     return short, "headphones" if head else "speaker"

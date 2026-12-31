@@ -11,7 +11,7 @@ const FLY := 0.32            # seconds a tile takes to become an app, and back
 const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
 const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
 const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
-const DEFAULT_PINS := ["app.zen_browser.zen.desktop", "com.valvesoftware.Steam.desktop", "com.discordapp.Discord.desktop", "monster-forge.desktop", "com.nousresearch.hermes-bundled.desktop", "org.kde.dolphin.desktop", "org.gnome.Calculator.desktop"]
+const DEFAULT_PINS := ["com.valvesoftware.Steam.desktop", "steam.desktop", "com.discordapp.Discord.desktop", "discord.desktop", "org.kde.dolphin.desktop", "org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.kcalc.desktop", "org.gnome.Calculator.desktop"]
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
 const KEYS := [["Super", "ホーム（ホームではさっきのアプリに戻る）"], ["Super を2回", "すべてのアプリ"], ["Super + F", "アプリ・ファイル・ウェブをさがす、Hermesに聞く"], ["Super + Tab", "開いているアプリ"], ["Super + 1〜9", "その番目のタイルを開く"], ["Super + A", "すべてのアプリ"],
 	["Super + E", "ファイル"], ["Super + P", "ギャラリー"], ["Super + V", "クリップボード（選ぶとその場に貼り付け）"], ["Alt + 1〜3", "入力中に出た候補を貼り付け"], ["Super + I", "設定"], ["Super + S", "クイック設定"], ["Super + T", "タスクトレイ"], ["Super + Q", "アプリを閉じる"],
@@ -22,8 +22,9 @@ const MARGIN := 120.0
 
 var col: Dictionary = LIGHT
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", lang = "", pins = []}
 var cfg_path := ""
+var first_run := false
 var backend := ""
 var apps := []
 var by_id := {}
@@ -140,10 +141,13 @@ func _ready() -> void:
 	var base := (sandbox if sandbox != "" else OS.get_environment("HOME")) + "/.config/tile-home"
 	DirAccess.make_dir_recursive_absolute(base)
 	cfg_path = base + "/config.json"
-	if FileAccess.file_exists(cfg_path):
+	first_run = not FileAccess.file_exists(cfg_path)
+	if not first_run:
 		var d = JSON.parse_string(FileAccess.get_file_as_string(cfg_path))
 		if d is Dictionary:
 			cfg.merge(d, true)
+	L.use(cfg.lang)
+	OS.set_environment("TILE_HOME_LANG", L.now)     # for the helpers
 	col = DARK if cfg.dark else LIGHT
 	# Directions from pads are generated in _process (with key repeat), so the
 	# built-in joypad bindings are removed to avoid double moves.
@@ -196,7 +200,9 @@ func _ready() -> void:
 			selftest(shot)
 		var run := OS.get_environment("TILE_HOME_RUN")
 		if by_id.has(run):
-			launch(by_id[run]))
+			launch(by_id[run])
+		elif first_run and shot == "":
+			welcome())
 	poll()
 	var t := Timer.new()
 	t.wait_time = 5
@@ -260,8 +266,8 @@ func reset_pins() -> void:
 	for a in apps:
 		if a.kind == "steam":
 			cfg.pins.append(a.id)
-	for i in DEFAULT_PINS:
-		if by_id.has(i):
+	for i in [browser] + DEFAULT_PINS:
+		if by_id.has(i) and not i in cfg.pins:
 			cfg.pins.append(i)
 	save()
 
@@ -602,10 +608,10 @@ func build_home() -> void:
 			t.options.connect(tile_menu.bind(a))
 			add_tile(t)
 			icon_queue.append([t, a])
-	var more := Item.new(self, "tile", "すべてのアプリ", "apps")
+	var more := Item.new(self, "tile", L.t("すべてのアプリ"), "apps")
 	more.pressed.connect(go.bind("apps"))
 	add_tile(more)
-	for n in [["すべてのアプリ", "apps", go.bind("apps")], ["開いているアプリ", "tasks", go.bind("tasks")], ["インターネット", "web", web], ["ファイル", "files", go.bind("files")], ["ギャラリー", "photo", go.bind("photos")], ["クリップボード", "clip", go.bind("clips")], ["設定", "settings", go.bind("settings")], ["デスクトップ", "desktop", func(): cmd("desktop")], ["電源", "power", power_menu]]:
+	for n in [[L.t("すべてのアプリ"), "apps", go.bind("apps")], [L.t("開いているアプリ"), "tasks", go.bind("tasks")], [L.t("インターネット"), "web", web], [L.t("ファイル"), "files", go.bind("files")], [L.t("ギャラリー"), "photo", go.bind("photos")], [L.t("クリップボード"), "clip", go.bind("clips")], [L.t("設定"), "settings", go.bind("settings")], [L.t("デスクトップ"), "desktop", func(): cmd("desktop")], [L.t("電源"), "power", power_menu]]:
 		var i := Item.new(self, "nav", n[0], n[1])
 		i.danger = n[1] == "power"
 		i.pressed.connect(n[2])
@@ -679,9 +685,9 @@ func build_apps() -> void:
 	hb.add_theme_constant_override("separation", 8)
 	p.add_child(hb)
 	for i in TABS.size():
-		var t := Item.new(self, "tab", TABS[i][0])
+		var t := Item.new(self, "tab", L.t(TABS[i][0]))
 		t.focus_mode = FOCUS_NONE
-		t.custom_minimum_size = Vector2(Item.BOLD.get_string_size(TABS[i][0], 0, -1, 24).x + 56, 56)
+		t.custom_minimum_size = Vector2(Item.BOLD.get_string_size(L.t(TABS[i][0]), 0, -1, 24).x + 56, 56)
 		t.pressed.connect(func(): switch_tab(i - tab))
 		hb.add_child(t)
 		tab_items.append(t)
@@ -734,7 +740,7 @@ func build_tasks() -> void:
 	tasks.add_theme_constant_override("v_separation", 30)
 	pad_box(tasks_scroll, tasks)
 	tasks_empty = Label.new()
-	tasks_empty.text = "開いているアプリはありません"
+	tasks_empty.text = L.t("開いているアプリはありません")
 	tasks_empty.add_theme_font_size_override("font_size", 32)
 	tasks_empty.add_theme_color_override("font_color", col.sub)
 	tasks_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -880,17 +886,17 @@ func behind_open(b: Dictionary) -> void:
 		cmd("tray")
 
 func behind_stop(b: Dictionary) -> void:
-	dialog("「%s」を終了しますか？" % b.name, [["やめる", Callable(), false], ["終了する", func():
+	dialog(L.t("「%s」を終了しますか？") % b.name, [[L.t("やめる"), Callable(), false], [L.t("終了する"), func():
 		sound("back")
 		api(["stop-app", b.id], func(_d): load_behind()), true]])
 
 func fill_tasks() -> void:
-	var titles := ["画面に出ている  %d" % windows.size(), "裏で動いている  %d" % behind.size()]
+	var titles := [L.t("画面に出ている  %d") % windows.size(), L.t("裏で動いている  %d") % behind.size()]
 	for i in 2:
 		task_tabs[i].title = titles[i]
 		task_tabs[i].selected = i == tasks_tab
 		task_tabs[i].queue_redraw()
-	tasks_empty.text = "裏で動いているアプリはありません" if tasks_tab else "開いているアプリはありません"
+	tasks_empty.text = L.t("裏で動いているアプリはありません") if tasks_tab else L.t("開いているアプリはありません")
 	if tasks_tab:
 		fill_behind()
 		return
@@ -908,7 +914,7 @@ func fill_tasks() -> void:
 		it.mouse_filter = MOUSE_FILTER_PASS
 		it.pressed.connect(switch_to.bind(w.id))
 		it.closed.connect(close_windows.bind([w.id]))
-		it.options.connect(func(): dialog(it.title, [["切り替える", switch_to.bind(w.id), false], ["閉じる", close_windows.bind([w.id]), true], ["やめる", Callable(), false]]))
+		it.options.connect(func(): dialog(it.title, [[L.t("切り替える"), switch_to.bind(w.id), false], [L.t("閉じる"), close_windows.bind([w.id]), true], [L.t("やめる"), Callable(), false]]))
 		tasks.add_child(it)
 		if not w.app.is_empty():
 			icon_queue.append([it, w.app])
@@ -930,13 +936,13 @@ func fill_behind() -> void:
 	for b in behind:
 		var it := Item.new(self, "task", b.name)
 		var mb := int(b.memory / 1048576.0)
-		it.sub = ("タスクトレイに常駐" if b.tray != "" else "画面なしで動作中") + ("・メモリ %d MB" % mb if mb else "")
+		it.sub = (L.t("タスクトレイに常駐") if b.tray != "" else L.t("画面なしで動作中")) + (L.t("・メモリ %d MB") % mb if mb else "")
 		it.data = {id = b.id, app = {id = b.appid, name = b.name, icon = b.icon, kind = "app"}}
 		it.custom_minimum_size = Vector2(540, 200)
 		it.mouse_filter = MOUSE_FILTER_PASS
 		it.pressed.connect(behind_open.bind(b))
 		it.closed.connect(behind_stop.bind(b))
-		it.options.connect(func(): dialog(b.name, [["開く", behind_open.bind(b), false], ["終了する", behind_stop.bind(b), true], ["閉じる", Callable(), false]]))
+		it.options.connect(func(): dialog(b.name, [[L.t("開く"), behind_open.bind(b), false], [L.t("終了する"), behind_stop.bind(b), true], [L.t("閉じる"), Callable(), false]]))
 		tasks.add_child(it)
 		if b.icon != "":
 			icon_queue.append([it, it.data.app])
@@ -1003,7 +1009,7 @@ func build_settings() -> void:
 	v.add_theme_constant_override("separation", 6)
 	pages.settings.add_child(v)
 	for i in CATS.size():
-		var c := Item.new(self, "cat", CATS[i][0], CATS[i][1])
+		var c := Item.new(self, "cat", L.t(CATS[i][0]), CATS[i][1])
 		c.custom_minimum_size = Vector2(420, 88)
 		c.pressed.connect(enter_rows)
 		v.add_child(c)
@@ -1057,20 +1063,20 @@ func show_cat(i: int) -> void:
 	new_rows()
 	match i:
 		0:
-			var b := add_row("画面の明るさ", "slider", 50)
+			var b := add_row(L.t("画面の明るさ"), "slider", 50)
 			b.adjusted.connect(func(v): later("bright", ["set-brightness", v]))
 			api(["brightness"], func(d): upd(b, d.get("brightness")))
 			dark_row()
 			display_rows()
 		1:
-			var v := add_row("音量", "slider", stat.get("volume", 0))
+			var v := add_row(L.t("音量"), "slider", stat.get("volume", 0))
 			v.adjusted.connect(func(x): later("vol", ["set-volume", x]))
-			var m := add_row("音を消す", "toggle", stat.get("muted", false))
+			var m := add_row(L.t("音を消す"), "toggle", stat.get("muted", false))
 			m.pressed.connect(func():
 				upd(m, not m.value)
 				api(["toggle-mute"], func(_d): poll()))
 			sound_row()
-			head("音の出力先")
+			head(L.t("音の出力先"))
 			var g1 := gen
 			api(["audio"], func(d):
 				if g1 != gen: return
@@ -1086,19 +1092,19 @@ func show_cat(i: int) -> void:
 						for q in sinks:
 							q.selected = q == r
 							q.queue_redraw())
-				add_row("マイクとアプリごとの音量", "link").pressed.connect(open_sub.bind("マイクとアプリごとの音量", sound_detail)))
+				add_row(L.t("マイクとアプリごとの音量"), "link").pressed.connect(open_sub.bind(L.t("マイクとアプリごとの音量"), sound_detail)))
 		2:
 			var g := gen
 			api(["net-detail"], func(d):
 				if g != gen: return
 				var con: Array = d.get("connected", [])
-				add_row("インターネット接続", "value", "つながっていません" if con.is_empty() else ("接続中" if d.get("connectivity") == "full" else "制限あり"))
+				add_row(L.t("インターネット接続"), "value", L.t("つながっていません") if con.is_empty() else (L.t("接続中") if d.get("connectivity") == "full" else L.t("制限あり")))
 				for c in con:
-					add_row("有線" if c.type == "ethernet" else "Wi-Fi", "value", c.connection)
-					add_row("IPアドレス", "value", c.ip)
-					add_row("ルーター", "value", c.gateway)
+					add_row(L.t("有線") if c.type == "ethernet" else "Wi-Fi", "value", c.connection)
+					add_row(L.t("IPアドレス"), "value", c.ip)
+					add_row(L.t("ルーター"), "value", c.gateway)
 					add_row("DNS", "value", c.dns)
-					add_row("MACアドレス", "value", c.mac)
+					add_row(L.t("MACアドレス"), "value", c.mac)
 				if d.get("has_wifi"):
 					var w := add_row("Wi-Fi", "toggle", d.wifi_enabled)
 					w.pressed.connect(func():
@@ -1109,46 +1115,46 @@ func show_cat(i: int) -> void:
 			api(["bluetooth"], func(d):
 				if g != gen: return
 				if not d.get("available"):
-					add_row("Bluetooth", "value", "使えません")
+					add_row("Bluetooth", "value", L.t("使えません"))
 					return
 				var p := add_row("Bluetooth", "toggle", d.powered)
 				p.pressed.connect(func():
 					upd(p, not p.value)
 					api(["bt-power", "on" if p.value else "off"]))
-				head("登録済みの機器")
+				head(L.t("登録済みの機器"))
 				for x in d.devices:
 					var r := add_row(x.name, "toggle", x.connected)
 					r.data = {id = x.mac}
-					r.options.connect(func(): dialog(x.name, [["登録を消す", func():
-						api(["bt-remove", x.mac], func(_d): if page == "settings" and cat == 3 and subs.is_empty(): show_cat(3)), true], ["やめる", Callable(), false]]))
+					r.options.connect(func(): dialog(x.name, [[L.t("登録を消す"), func():
+						api(["bt-remove", x.mac], func(_d): if page == "settings" and cat == 3 and subs.is_empty(): show_cat(3)), true], [L.t("やめる"), Callable(), false]]))
 					r.pressed.connect(func():
 						upd(r, not r.value)
 						api(["bt-connect" if r.value else "bt-disconnect", x.mac]))
 				if d.devices.is_empty():
-					add_row("まだありません", "")
-				add_row("新しい機器を登録する", "link").pressed.connect(open_sub.bind("新しい機器を登録する", bt_detail)))
+					add_row(L.t("まだありません"), "")
+				add_row(L.t("新しい機器を登録する"), "link").pressed.connect(open_sub.bind(L.t("新しい機器を登録する"), bt_detail)))
 		4:
 			dark_row()
 			sound_row()
-			var s := add_row("右のボタンで決定する", "toggle", cfg.swap, "任天堂のコントローラーと同じ配置にします")
+			var s := add_row(L.t("右のボタンで決定する"), "toggle", cfg.swap, L.t("任天堂のコントローラーと同じ配置にします"))
 			s.pressed.connect(func():
 				cfg.swap = not cfg.swap
 				upd(s, cfg.swap)
 				save()
 				send_pad()
 				hints.queue_redraw())
-			var b := add_row("コントローラーの振動", "slider", cfg.rumble, "0%にすると振動しません")
+			var b := add_row(L.t("コントローラーの振動"), "slider", cfg.rumble, L.t("0%にすると振動しません"))
 			b.adjusted.connect(func(v):
 				cfg.rumble = v
 				save()
 				send_pad()
 				cmd("buzz:ok"))
 			var style: Array = FRAMES.filter(func(f): return f[0] == cfg.frame)
-			add_row("選択の枠の動き", "choice", style[0][1] if style.size() else "").pressed.connect(open_sub.bind("選択の枠の動き", func():
+			add_row(L.t("選択の枠の動き"), "choice", L.t(style[0][1]) if style.size() else "").pressed.connect(open_sub.bind(L.t("選択の枠の動き"), func():
 				# Stays open: moving up and down right here shows the difference.
 				var all := []
 				for f in FRAMES:
-					var r := add_row(f[1], "radio")
+					var r := add_row(L.t(f[1]), "radio")
 					r.selected = f[0] == cfg.frame
 					all.append(r)
 					r.pressed.connect(func():
@@ -1157,13 +1163,13 @@ func show_cat(i: int) -> void:
 						for o in all:
 							o.selected = o == r
 							o.queue_redraw())))
-			var mb := add_row("動きのぼかし", "slider", cfg.blur, "アプリを開いたり戻ったりするときの残像。0%で使いません")
+			var mb := add_row(L.t("動きのぼかし"), "slider", cfg.blur, L.t("アプリを開いたり戻ったりするときの残像。0%で使いません"))
 			mb.adjusted.connect(func(v):
 				cfg.blur = v
 				save())
-			add_row("カーソル操作", "value", "左スティックを押し込むと切り替え")
+			add_row(L.t("カーソル操作"), "value", L.t("左スティックを押し込むと切り替え"))
 			var path := OS.get_environment("HOME") + "/.config/autostart/tile-home.desktop"
-			var a := add_row("ログインしたら自動で開く", "toggle", FileAccess.file_exists(path))
+			var a := add_row(L.t("ログインしたら自動で開く"), "toggle", FileAccess.file_exists(path))
 			a.pressed.connect(func():
 				if a.value:
 					DirAccess.remove_absolute(path)
@@ -1171,33 +1177,45 @@ func show_cat(i: int) -> void:
 					DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 					DirAccess.copy_absolute(OS.get_environment("HOME") + "/.local/share/applications/tile-home.desktop", path)
 				upd(a, FileAccess.file_exists(path)))
-			var r := add_row("タイルを最初の並びに戻す", "link")
-			r.pressed.connect(func(): dialog("タイルを最初の並びに戻しますか？", [["戻す", func():
+			var r := add_row(L.t("タイルを最初の並びに戻す"), "link")
+			r.pressed.connect(func(): dialog(L.t("タイルを最初の並びに戻しますか？"), [[L.t("戻す"), func():
 				reset_pins()
 				build_home()
-				fill_grid(), true], ["やめる", Callable(), false]]))
-			var q := add_row("Tile Homeを終了する", "link")
+				fill_grid(), true], [L.t("やめる"), Callable(), false]]))
+			add_row("Language / 言語", "choice", {ja = "日本語", en = "English"}.get(cfg.lang, L.t("パソコンの設定に合わせる"))).pressed.connect(open_sub.bind("Language / 言語", func():
+				for k in [["", L.t("パソコンの設定に合わせる")], ["ja", "日本語"], ["en", "English"]]:
+					var o := add_row(k[1], "radio")
+					o.selected = k[0] == cfg.lang
+					o.pressed.connect(func():
+						if k[0] == cfg.lang:
+							return
+						cfg.lang = k[0]
+						save()
+						# Starting again is the simple way to say everything anew. Open apps stay.
+						OS.set_restart_on_exit(true, OS.get_cmdline_args())
+						get_tree().quit())))
+			var q := add_row(L.t("Tile Homeを終了する"), "link")
 			q.pressed.connect(func(): get_tree().quit())
 		5:
 			var g5 := gen
 			api(["sysinfo"], func(d):
 				if g5 != gen or d.is_empty(): return
 				var g := 1073741824.0
-				add_row("空き容量", "value", "%.0f GB / %.0f GB" % [d.disk_free / g, d.disk_total / g])
-				add_row("メモリ", "value", "%.1f GB 使用中 / %.0f GB" % [d.mem_used / g, d.mem_total / g])
+				add_row(L.t("空き容量"), "value", "%.0f GB / %.0f GB" % [d.disk_free / g, d.disk_total / g])
+				add_row(L.t("メモリ"), "value", L.t("%.1f GB 使用中 / %.0f GB") % [d.mem_used / g, d.mem_total / g])
 				add_row("OS", "value", d.os)
 				add_row("CPU", "value", d.cpu)
 				add_row("GPU", "value", d.gpu)
-				add_row("パソコンの名前", "value", d.hostname))
+				add_row(L.t("パソコンの名前"), "value", d.hostname))
 		6:
-			var u := add_row("SuperキーをTile Homeで使う", "toggle", cfg.superkey, "オフにするとKDEのショートカットに戻ります")
+			var u := add_row(L.t("SuperキーをTile Homeで使う"), "toggle", cfg.superkey, L.t("オフにするとKDEのショートカットに戻ります"))
 			u.pressed.connect(func():
 				cfg.superkey = not cfg.superkey
 				upd(u, cfg.superkey)
 				save()
 				cmd("super:%d" % int(cfg.superkey)))
 			for r in KEYS:
-				add_row(r[0], "value", r[1])
+				add_row(L.t(r[0]), "value", L.t(r[1]))
 
 func add_row(t: String, control := "", value: Variant = "", sub := "") -> Item:
 	var r := Item.new(self, "row", t)
@@ -1233,7 +1251,7 @@ func display_rows() -> void:
 		var many: bool = d.get("displays", []).size() > 1
 		for o in d.get("displays", []):
 			if many:
-				head("モニター " + o.name)
+				head(L.t("モニター ") + o.name)
 			var res := []
 			var seen := {}
 			var hz := []
@@ -1254,11 +1272,11 @@ func display_rows() -> void:
 				sc.append(["%d%%" % x, x / 100.0, x == pct])
 			var ro := []
 			for k in ROT:
-				ro.append([ROT[k], k, k == o.rotation])
-			choice("解像度", o.name, "mode", res)
-			choice("画面のなめらかさ", o.name, "mode", hz)
-			choice("文字やボタンの大きさ", o.name, "scale", sc)
-			choice("画面の向き", o.name, "rotation", ro))
+				ro.append([L.t(ROT[k]), k, k == o.rotation])
+			choice(L.t("解像度"), o.name, "mode", res)
+			choice(L.t("画面のなめらかさ"), o.name, "mode", hz)
+			choice(L.t("文字やボタンの大きさ"), o.name, "scale", sc)
+			choice(L.t("画面の向き"), o.name, "rotation", ro))
 
 func choice(t: String, out: String, key: String, opts: Array) -> void:
 	var now := ""
@@ -1277,7 +1295,7 @@ func try_display(out: String, key: String, v: Variant) -> void:
 	api(["display-set", out, key, v], func(d):
 		if not d.get("ok"):
 			return
-		dialog("この画面で使いますか？", [["元に戻す", display_done.bind("display-revert"), false], ["このまま使う", display_done.bind("display-keep"), false]])
+		dialog(L.t("この画面で使いますか？"), [[L.t("元に戻す"), display_done.bind("display-revert"), false], [L.t("このまま使う"), display_done.bind("display-keep"), false]])
 		overlay.set_meta("cancel", display_done.bind("display-revert"))
 		count(overlay, 15))
 
@@ -1286,7 +1304,7 @@ func count(o: Control, n: int) -> void:
 	while n > 0:
 		if not is_instance_valid(o) or overlay != o:
 			return
-		o.get_meta("label").text = "この画面で使いますか？（%d秒）" % n
+		o.get_meta("label").text = L.t("この画面で使いますか？（%d秒）") % n
 		await get_tree().create_timer(1.0).timeout
 		n -= 1
 	if is_instance_valid(o) and overlay == o:
@@ -1308,54 +1326,54 @@ func sound_detail() -> void:
 		var src: Array = d.get("sources", [])
 		for s in src:
 			if s["default"]:
-				var v := add_row("マイクの音量", "slider", s.volume)
+				var v := add_row(L.t("マイクの音量"), "slider", s.volume)
 				v.adjusted.connect(func(x): later("mic", ["set-mic", x]))
-				var m := add_row("マイクを切る", "toggle", s.muted)
+				var m := add_row(L.t("マイクを切る"), "toggle", s.muted)
 				m.pressed.connect(func():
 					upd(m, not m.value)
 					api(["mute-mic", "1" if m.value else "0"]))
 		if src.size():
-			head("使うマイク")
+			head(L.t("使うマイク"))
 		for s in src:
 			var r := add_row(s.description, "radio")
 			r.selected = s["default"]
 			r.pressed.connect(func():
 				api(["set-source", s.name], func(_d): if g == gen: show_sub()))
-		head("アプリごとの音量")
+		head(L.t("アプリごとの音量"))
 		for s in d.get("streams", []):
 			var r := add_row(s.name, "slider", s.volume, s.media)
 			r.adjusted.connect(func(x): later("stream%d" % int(s.index), ["set-stream", int(s.index), x]))
 		if d.get("streams", []).is_empty():
-			add_row("いま音を出しているアプリはありません")
+			add_row(L.t("いま音を出しているアプリはありません"))
 		enter_rows())
 
 # --- bluetooth pairing
 
 func bt_detail() -> void:
 	var g := gen
-	var wait := add_row("探しています…", "", "", "機器をペアリングモードにしてください")
+	var wait := add_row(L.t("探しています…"), "", "", L.t("機器をペアリングモードにしてください"))
 	api(["bt-scan"], func(d):
 		if g != gen: return
-		wait.title = "もう一度探す"
-		wait.sub = "%d台見つかりました" % d.get("devices", []).size()
+		wait.title = L.t("もう一度探す")
+		wait.sub = L.t("%d台見つかりました") % d.get("devices", []).size()
 		wait.queue_redraw()
 		wait.pressed.connect(show_sub)
 		for x in d.get("devices", []):
 			var r := add_row(x.name, "link")
 			r.pressed.connect(func():
-				if r.sub == "登録しています…": return
-				r.sub = "登録しています…"
+				if r.sub == L.t("登録しています…"): return
+				r.sub = L.t("登録しています…")
 				r.queue_redraw()
 				api(["bt-pair", x.mac], func(q):
 					if g != gen: return
 					if q.get("ok"):
 						close_sub()
 					else:
-						r.sub = "登録できませんでした。ペアリングモードか確認してください"
+						r.sub = L.t("登録できませんでした。ペアリングモードか確認してください")
 						r.queue_redraw())))
 
 func dark_row() -> void:
-	var r := add_row("暗い画面にする", "toggle", cfg.dark)
+	var r := add_row(L.t("暗い画面にする"), "toggle", cfg.dark)
 	r.pressed.connect(func():
 		cfg.dark = not cfg.dark
 		upd(r, cfg.dark)
@@ -1364,7 +1382,7 @@ func dark_row() -> void:
 		redraw_all(self))
 
 func sound_row() -> void:
-	var r := add_row("操作音を鳴らす", "toggle", cfg.sounds)
+	var r := add_row(L.t("操作音を鳴らす"), "toggle", cfg.sounds)
 	r.pressed.connect(func():
 		cfg.sounds = not cfg.sounds
 		upd(r, cfg.sounds)
@@ -1428,7 +1446,7 @@ func launch(a: Dictionary, again := false, url := "") -> void:
 		api(["launch", a.path])
 	await get_tree().create_timer(1.2).timeout
 	if n == stage_n and stage_id == "" and page == "stage":
-		card.sub = "開いています…"
+		card.sub = L.t("開いています…")
 		card.queue_redraw()
 	await get_tree().create_timer(60.0 if a.kind == "steam" else 15.0).timeout
 	if n == stage_n and stage_id == "" and page == "stage":
@@ -1647,7 +1665,7 @@ func build_stage() -> void:
 		var w := Item.BOLD.get_string_size(clock, 0, -1, 30).x
 		say(dock, Item.BOLD, clock, Vector2(size.x - 32 - w, size.y - 31), 30, col.text)
 		if not split.is_empty() and not split.pending:
-			say(dock, Item.REG, "Super+Space で" + ("2つに戻す" if split.zoom else "拡大"), Vector2(size.x - 742, size.y - 34), 20, col.sub))
+			say(dock, Item.REG, L.t("Super+Space で2つに戻す") if split.zoom else L.t("Super+Space で拡大"), Vector2(size.x - 742, size.y - 34), 20, col.sub))
 	pages.stage.add_child(dock)
 	mark = Control.new()
 	mark.set_anchors_preset(PRESET_FULL_RECT)
@@ -1688,7 +1706,7 @@ func card_rect(r: Rect2) -> void:
 
 func caption(t: String) -> void:
 	# The part after # is what Alt+Tab calls this window (tabbox/); on other pages it is home.
-	var n: String = {files = "ファイル", photos = "ギャラリー"}.get(opened, "")
+	var n: String = {files = "files:" + L.t("ファイル"), photos = "photos:" + L.t("ギャラリー")}.get(opened, "")
 	DisplayServer.window_set_title("Tile Home" + t + (" #" + n if n != "" and page in ["stage", opened] else ""))
 
 func tell(sign: String, r: Rect2, sec: float) -> void:
@@ -1853,7 +1871,7 @@ func open_picker() -> void:
 	picker.size = r.size
 	pages.stage.add_child(picker)
 	var l := Label.new()
-	l.text = "となりに並べるアプリを選んでください"
+	l.text = L.t("となりに並べるアプリを選んでください")
 	l.add_theme_font_override("font", Item.BOLD)
 	l.add_theme_font_size_override("font_size", 28)
 	l.add_theme_color_override("font_color", col.text)
@@ -1905,7 +1923,7 @@ func bring_second(c: Item, a: Dictionary, id: String) -> void:
 		api(["launch", a.path])
 	await get_tree().create_timer(1.2).timeout
 	if is_instance_valid(c) and not split.is_empty() and split.pending:
-		c.sub = "開いています…"
+		c.sub = L.t("開いています…")
 		c.queue_redraw()
 	await get_tree().create_timer(60.0 if a.kind == "steam" else 15.0).timeout
 	if n == stage_n and not split.is_empty() and split.pending:
@@ -2085,7 +2103,7 @@ func fill_dock() -> void:
 		pages.stage.add_child(i)
 		dock_items.append(i)
 		return i
-	add.call(x, "ホーム", "home", 160.0, func():
+	add.call(x, L.t("ホーム"), "home", 160.0, func():
 		came_from = ""
 		if stage_id == "": leave_stage()
 		else: cmd("home"))
@@ -2120,9 +2138,9 @@ func fill_dock() -> void:
 			set_icon(i, w.app)
 		x += wide + 10
 	if two:
-		add.call(size.x - 492, "1つに戻す", "single", 210.0, func(): cmd("unsplit"))
+		add.call(size.x - 492, L.t("1つに戻す"), "single", 210.0, func(): cmd("unsplit"))
 	elif stage_id != "":
-		add.call(size.x - 572, "2つ並べる", "split", 210.0, func(): cmd("split"))
+		add.call(size.x - 572, L.t("2つ並べる"), "split", 210.0, func(): cmd("split"))
 		add.call(size.x - 352, "", "max", 68.0, func(): cmd("max"))
 	if cursor_on:
 		var c: Item = add.call(size.x - (866 if two else 666), "", "gamepad", 68.0, func(): cmd("cursor"))
@@ -2146,7 +2164,7 @@ func open_file(e: Dictionary) -> void:
 	await get_tree().create_timer(1.4).timeout
 	if n != stage_n or stage_id != "" or page != "stage":
 		return
-	card.sub = "開いています…"
+	card.sub = L.t("開いています…")
 	card.queue_redraw()
 	# An app that was already open shows the file there without coming forward itself.
 	var ids := windows_of(opener[0]) if opener.size() else []
@@ -2155,7 +2173,7 @@ func open_file(e: Dictionary) -> void:
 	await get_tree().create_timer(12.0).timeout
 	if n == stage_n and stage_id == "" and page == "stage":
 		leave_stage()
-		toast("開けませんでした")
+		toast(L.t("開けませんでした"))
 
 func toast(t: String) -> void:
 	if toast_box:
@@ -2177,15 +2195,15 @@ func toast(t: String) -> void:
 	tw.tween_callback(b.queue_free)
 	tw.finished.connect(func(): if toast_box == b: toast_box = null)
 
-func ask(t: String, value: String, done: Callable) -> void:
+func ask(t: String, value: String, done: Callable, same := false) -> void:
 	# A dialog with one text field; Enter confirms.
 	var e := LineEdit.new()
 	var ok := func():
 		var v := e.text.strip_edges()
 		close_overlay()
-		if v != "" and v != value or v != "" and t.begins_with("フォルダー"):
+		if v != "" and (same or v != value):
 			done.call(v)
-	dialog(t, [["", Callable(), false], ["決定", func(): pass, false], ["やめる", Callable(), false]])
+	dialog(t, [["", Callable(), false], [L.t("決定"), func(): pass, false], [L.t("やめる"), Callable(), false]])
 	var p: Control = overlay.get_meta("panel")
 	var slots := p.get_children().filter(func(c): return c is Item)
 	e.position = slots[0].position
@@ -2239,31 +2257,42 @@ func load_pic(path: String) -> Texture2D:
 func open(target: String) -> void:
 	api(["open", target])
 
+func welcome() -> void:
+	# Shown once. The Super key changing hands is the one thing nobody may be left to find out alone.
+	var rows_ := [["Super", L.t("ホームとアプリを行き来。2回で、すべてのアプリ")], ["Super + F", L.t("アプリやファイルをさがす")], ["Super + S", L.t("音量や明るさ")], ["Alt + Tab", L.t("アプリの切り替え")]]
+	var p := Forms.panel(self, L.t("Tile Homeへようこそ"), Vector2(1160, 640))
+	for i in rows_.size():
+		p.add_child(Forms.words(self, rows_[i][0], Rect2(80, 122 + i * 62, 260, 44), 28))
+		p.add_child(Forms.words(self, rows_[i][1], Rect2(350, 122 + i * 62, 760, 44), 28))
+	p.add_child(Forms.words(self, L.t("Superキーは、Tile Homeを使っている間だけ借りています。"), Rect2(80, 392, 1020, 40), 24))
+	p.add_child(Forms.words(self, L.t("やめるとき: 設定 → ホーム画面 →「Tile Homeを終了する」。KDEは元どおりになります。"), Rect2(80, 436, 1020, 40), 24))
+	Forms.button(self, p, Rect2(280, 520, 600, 84), L.t("はじめる"), func(): close_overlay()).grab_focus()
+
 func power_menu() -> void:
-	dialog("電源", [["スリープ", func(): api(["power", "suspend"]), false], ["再起動", func(): api(["power", "reboot"]), false], ["電源を切る", func(): api(["power", "shutdown"]), true], ["ログアウト", func(): api(["power", "logout"]), false], ["やめる", Callable(), false]])
+	dialog(L.t("電源"), [[L.t("スリープ"), func(): api(["power", "suspend"]), false], [L.t("再起動"), func(): api(["power", "reboot"]), false], [L.t("電源を切る"), func(): api(["power", "shutdown"]), true], [L.t("ログアウト"), func(): api(["power", "logout"]), false], [L.t("やめる"), Callable(), false]])
 
 func tile_menu(a: Dictionary) -> void:
 	var i: int = cfg.pins.find(a.id)
 	var b := []
 	var ids := windows_of(a.id)
 	if ids.size():
-		b.append(["アプリを閉じる", close_windows.bind(ids), false])
+		b.append([L.t("アプリを閉じる"), close_windows.bind(ids), false])
 		if a.kind == "app":
-			b.append(["もう一つ開く", func(): launch(a, true), false])
+			b.append([L.t("もう一つ開く"), func(): launch(a, true), false])
 	if i < 0:
-		b.append(["ホームに追加", func():
+		b.append([L.t("ホームに追加"), func():
 			cfg.pins.append(a.id)
 			pins_changed(a.id), false])
 	else:
 		if page == "home":
 			if i > 0:
-				b.append(["左へ動かす", swap_pin.bind(i, i - 1), false])
+				b.append([L.t("左へ動かす"), swap_pin.bind(i, i - 1), false])
 			if i < cfg.pins.size() - 1:
-				b.append(["右へ動かす", swap_pin.bind(i, i + 1), false])
-		b.append(["ホームから外す", func():
+				b.append([L.t("右へ動かす"), swap_pin.bind(i, i + 1), false])
+		b.append([L.t("ホームから外す"), func():
 			cfg.pins.remove_at(i)
 			pins_changed(""), true])
-	b.append(["やめる", Callable(), false])
+	b.append([L.t("やめる"), Callable(), false])
 	dialog(a.name, b)
 
 func swap_pin(i: int, j: int) -> void:
@@ -2492,11 +2521,11 @@ func draw_top() -> void:
 		say(top, Item.BOLD, i, Vector2(MARGIN + 36 - w / 2, 97), 36, Color.WHITE)
 		say(top, Item.REG, user, Vector2(MARGIN + 94, 94), 28, col.text)
 	else:
-		say(top, Item.BOLD, {settings = "設定", apps = "すべてのアプリ", tasks = "開いているアプリ"}.get(page, lib[page].title() if lib.has(page) else ""), Vector2(MARGIN, 98), 40, col.text)
+		say(top, Item.BOLD, {settings = L.t("設定"), apps = L.t("すべてのアプリ"), tasks = L.t("開いているアプリ")}.get(page, lib[page].title() if lib.has(page) else ""), Vector2(MARGIN, 98), 40, col.text)
 		top.draw_line(Vector2(MARGIN - 40, 134), Vector2(size.x - MARGIN + 40, 134), col.line, 2)
 	var n := Time.get_datetime_dict_from_system()
 	var clock := "%d:%02d" % [n.hour, n.minute]
-	var date := "%d月%d日（%s）" % [n.month, n.day, "日月火水木金土"[n.weekday]]
+	var date := L.date(n)
 	var x := size.x - MARGIN - Item.BOLD.get_string_size(clock, 0, -1, 40).x
 	say(top, Item.BOLD, clock, Vector2(x, 98), 40, col.text)
 	x -= Item.REG.get_string_size(date, 0, -1, 24).x + 24
@@ -2525,32 +2554,32 @@ func draw_hints() -> void:
 	var y := size.y - 74
 	hints.draw_line(Vector2(MARGIN - 40, y), Vector2(size.x - MARGIN + 40, y), col.line, 2)
 	var pad := has_pad()
-	var h := [[("B" if cfg.swap else "A") if pad else "Enter", "決定", act.bind("ui_accept")]]
+	var h := [[("B" if cfg.swap else "A") if pad else "Enter", L.t("決定"), act.bind("ui_accept")]]
 	if page != "home":
-		h.append([("A" if cfg.swap else "B") if pad else "Esc", "もどる", back])
+		h.append([("A" if cfg.swap else "B") if pad else "Esc", L.t("もどる"), back])
 	var f := get_viewport().gui_get_focus_owner()
 	if f is Item and f.data.has("id"):
-		h.append(["X", "メニュー", options])
+		h.append(["X", L.t("メニュー"), options])
 		if windows.size() and not pad and not lib.has(page) and not (page == "tasks" and tasks_tab):
-			h.append(["Ctrl + Enter", "並べて開く", func():
+			h.append(["Ctrl + Enter", L.t("並べて開く"), func():
 				ctrl_next = true
 				act("ui_accept")])
 	if pad and page == "home":
-		h.append(["L3", "カーソル", func(): pass])
+		h.append(["L3", L.t("カーソル"), func(): pass])
 	if pad and page in ["home", "tasks"]:
-		h.append(["SELECT", "開いているアプリ" if page == "home" else "もとの画面", func(): cmd("tasks")])
+		h.append(["SELECT", L.t("開いているアプリ") if page == "home" else L.t("もとの画面"), func(): cmd("tasks")])
 	if page == "clips" and lib.clips.back_to != "":
-		h[0][1] = "貼り付け"
+		h[0][1] = L.t("貼り付け")
 	elif lib.has(page) and page != "clips":
-		h.append(["R3" if pad else "R", "共有", share])
+		h.append(["R3" if pad else "R", L.t("共有"), share])
 		if lib[page].marks.size():
-			h[1][1] = "選択をやめる"
+			h[1][1] = L.t("選択をやめる")
 	if page == "files":
-		h.append(["Y" if pad else "S", "名前順にする" if lib.files.newest else "新しい順にする", sort_files])
+		h.append(["Y" if pad else "S", L.t("名前順にする") if lib.files.newest else L.t("新しい順にする"), sort_files])
 	if page in ["photos", "clips"]:
-		h.append(["Y" if pad else "S", "さがす", sort_files])
+		h.append(["Y" if pad else "S", L.t("さがす"), sort_files])
 	if page in ["apps", "tasks"] or lib.has(page):
-		h.append(["LR" if pad else "Q / E", "種類を切りかえ", switch_tab.bind(1)])
+		h.append(["LR" if pad else "Q / E", L.t("種類を切りかえ"), switch_tab.bind(1)])
 	var x := size.x - MARGIN
 	h.reverse()
 	hint_hits.clear()
@@ -2669,7 +2698,7 @@ func selftest(dir: String) -> void:
 	back(); print("back ", foc())
 	back(); print("back ", foc())
 	go("settings")
-	for c in [[0, "解像度"], [1, "マイクとアプリごとの音量"], [3, "新しい機器を登録する"]]:
+	for c in [[0, L.t("解像度")], [1, L.t("マイクとアプリごとの音量")], [3, L.t("新しい機器を登録する")]]:
 		cats[c[0]].grab_focus()
 		await get_tree().create_timer(1.5).timeout
 		await shot(dir, "cat%d" % c[0])
@@ -2687,7 +2716,7 @@ func selftest(dir: String) -> void:
 	if OS.get_environment("TILE_HOME_SCALE") != "":
 		for keep in [false, true]:
 			for r in rows.get_children():
-				if r is Item and r.title == "文字やボタンの大きさ":
+				if r is Item and r.title == L.t("文字やボタンの大きさ"):
 					print("scale now ", r.value)
 					r.grab_focus()
 					act("ui_accept")
@@ -2706,7 +2735,7 @@ func selftest(dir: String) -> void:
 				back()
 			await get_tree().create_timer(3.0).timeout
 		for r in rows.get_children():
-			if r is Item and r.title == "文字やボタンの大きさ":
+			if r is Item and r.title == L.t("文字やボタンの大きさ"):
 				print("scale kept ", r.value)
 	go("home")
 	navs.back().grab_focus()

@@ -9,6 +9,7 @@ import unicodedata
 import urllib.parse
 
 import files
+import lang
 import th
 
 SKIP = ("node_modules", "__pycache__", "venv", "site-packages", "target", "cpython-*", "terminfo", "dist-info")
@@ -140,9 +141,9 @@ def find(q):
     rows = []
     url = address(q)
     if url:
-        rows.append({"what": "web", "id": url, "title": q, "sub": "ページを開く", "pic": "", "icon": "web"})
+        rows.append({"what": "web", "id": url, "title": q, "sub": lang.t("ページを開く"), "pic": "", "icon": "web"})
     apps = find_apps(words)[:4]
-    rows += [{"what": "app", "id": a["id"], "title": a["name"], "sub": "ゲーム" if a["kind"] == "steam" else a.get("generic") or "アプリ",
+    rows += [{"what": "app", "id": a["id"], "title": a["name"], "sub": lang.t("ゲーム") if a["kind"] == "steam" else a.get("generic") or lang.t("アプリ"),
               "pic": a.get("icon", ""), "icon": "apps"} for a in apps]
     # One Latin letter would match nearly every file.
     if len(q) > 1 or not q.isascii():
@@ -151,12 +152,12 @@ def find(q):
             where = os.path.relpath(os.path.dirname(p), HOME)
             pic = p if kind == "image" and p.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) and os.path.getsize(p) < 30e6 else icon(kind)
             rows.append({"what": "file", "id": p, "title": os.path.basename(p), "kind": kind, "pic": pic, "icon": "files",
-                         "sub": "ホーム" if where == "." else where.replace("/", "  ›  ")})
+                         "sub": lang.t("ホーム") if where == "." else where.replace("/", "  ›  ")})
     if not url:
-        rows.append({"what": "web", "id": setting("search_url", SEARCH) + urllib.parse.quote_plus(q), "title": q, "sub": "ウェブで検索", "pic": "", "icon": "web"})
+        rows.append({"what": "web", "id": setting("search_url", SEARCH) + urllib.parse.quote_plus(q), "title": q, "sub": lang.t("ウェブで検索"), "pic": "", "icon": "web"})
     a = hermes()
     if a:
-        rows.append({"what": "ai", "id": a["id"], "title": q, "sub": "Hermesに聞く", "pic": a["icon"], "icon": "ai"})
+        rows.append({"what": "ai", "id": a["id"], "title": q, "sub": lang.t("Hermesに聞く"), "pic": a["icon"], "icon": "ai"})
     return rows
 
 

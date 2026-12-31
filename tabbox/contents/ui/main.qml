@@ -10,6 +10,7 @@ KWin.TabBoxSwitcher {
     Window {
         id: win
         readonly property real k: Math.min(tabBox.screenGeometry.width / 1920, tabBox.screenGeometry.height / 1080)
+        readonly property bool ja: Qt.locale().name.startsWith("ja")
         readonly property int cell: 400 * k
         visible: tabBox.visible
         flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
@@ -27,7 +28,7 @@ KWin.TabBoxSwitcher {
         Text {
             anchors.centerIn: parent
             visible: list.count === 0
-            text: "開いているアプリはありません"
+            text: win.ja ? "開いているアプリはありません" : "No open apps"
             color: "#f4f4f6"
             font.family: "LINE Seed JP"
             font.pixelSize: 28 * win.k
@@ -37,7 +38,7 @@ KWin.TabBoxSwitcher {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 26 * win.k
             visible: list.count > 0
-            text: "Q  アプリを終了"
+            text: win.ja ? "Q  アプリを終了" : "Q  Close app"
             color: "#a9a9b2"
             font.family: "LINE Seed JP"
             font.pixelSize: 20 * win.k
@@ -70,7 +71,7 @@ KWin.TabBoxSwitcher {
                 readonly property bool isHome: String(model.caption).startsWith("Tile Home")
                 // Tile Home's own page that is open, and whether an app covers it right now (main.gd: caption).
                 readonly property string page: isHome ? (/#(.+)$/.exec(String(model.caption)) || ["", ""])[1] : ""
-                readonly property string pageIcon: page === "ギャラリー" ? "folder-pictures" : page ? "folder" : ""
+                readonly property string pageIcon: page.startsWith("photos") ? "folder-pictures" : page ? "folder" : ""
                 readonly property bool covered: page !== "" && / [<>|]/.test(String(model.caption))
                 width: win.cell
                 height: list.height
@@ -119,7 +120,7 @@ KWin.TabBoxSwitcher {
                     anchors.leftMargin: 12 * win.k
                     anchors.right: card.right
                     anchors.verticalCenter: icon.verticalCenter
-                    text: tile.isHome ? (tile.page || "ホーム") : tile.model.caption
+                    text: tile.isHome ? (tile.page.replace(/^\w+:/, "") || (win.ja ? "ホーム" : "Home")) : tile.model.caption
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: tile.on ? "#ffffff" : "#a9a9b2"

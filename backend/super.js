@@ -19,4 +19,4 @@ add("Narrow", "境目を左へ", "nudge:-1");
 add("Wide", "境目を右へ", "nudge:1");
 add("Max", "最大化 / 戻す", "max");
 add("Down", "小さくする / ホーム", "down");
-for (let n = 1; n <= 9; n++) add("Tile" + n, n + "番目のタイル", "tile:" + n);
+for (let n = 1; n <= 9; n++) add("Tile" + n, "タイル" + " " + n, "tile:" + n);

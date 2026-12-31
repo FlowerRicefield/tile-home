@@ -22,6 +22,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import clip
+import lang
 
 BASE = os.environ.get("TILE_HOME_CLIPS") or (
     os.path.join(os.environ["TILE_HOME_FILES"], ".clips") if os.environ.get("TILE_HOME_FILES")
@@ -152,18 +153,18 @@ def name(r):
         return r["title"]
     if r["kind"] == "files":
         p = r["text"].split("\n")
-        return os.path.basename(p[0].rstrip("/")) + (f" ほか{len(p) - 1}個" if len(p) > 1 else "")
+        return os.path.basename(p[0].rstrip("/")) + (lang.t(" ほか%d個") % (len(p) - 1) if len(p) > 1 else "")
     if r["kind"] == "text":
         return " ".join(r["text"].split())[:80]
-    return ("画像 " if r["kind"] == "image" else "データ ") + day(r["used"])
+    return (("Picture" if lang.current() == "en" else "画像") if r["kind"] == "image" else lang.t("データ")) + " " + day(r["used"])
 
 
 # What people call each sort of file. The endings (zip, mp3) are added as they are.
 WORDS = {
-    "image": "画像 がぞう 写真 しゃしん image", "video": "動画 どうが ビデオ びでお video", "audio": "音楽 おんがく 曲 きょく 音声 おんせい オーディオ music",
-    "pdf": "PDF ぴーでぃーえふ", "archive": "zip じｐ じっぷ ジップ 圧縮 あっしゅく", "doc": "文書 ぶんしょ ワード わーど word",
-    "sheet": "表計算 ひょうけいさん エクセル えくせる excel", "slides": "スライド すらいど パワーポイント ぱわーぽいんと powerpoint",
-    "note": "ノート のーと マークダウン まーくだうん markdown", "model": "3D すりーでぃー モデル もでる model", "text": "テキスト てきすと text",
+    "image": "画像 がぞう 写真 しゃしん image photo picture", "video": "動画 どうが ビデオ びでお video movie", "audio": "音楽 おんがく 曲 きょく 音声 おんせい オーディオ music song audio",
+    "pdf": "PDF ぴーでぃーえふ", "archive": "zip じｐ じっぷ ジップ 圧縮 あっしゅく compressed archive", "doc": "文書 ぶんしょ ワード わーど word document",
+    "sheet": "表計算 ひょうけいさん エクセル えくせる excel spreadsheet", "slides": "スライド すらいど パワーポイント ぱわーぽいんと powerpoint slides presentation",
+    "note": "ノート のーと マークダウン まーくだうん markdown note", "model": "3D すりーでぃー モデル もでる model", "text": "テキスト てきすと text",
     "folder": "フォルダー ふぉるだ folder"}
 
 
@@ -464,7 +465,7 @@ def command(op, a):
             c.execute("update clips set title=?, reading=?, template=1 where id=?", (a["title"], a["reading"], i))
         else:
             if not a.get("text"):
-                return {"ok": False, "error": "中身がありません"}
+                return {"ok": False, "error": lang.t("中身がありません")}
             if r and r["template"]:
                 drop(c, [i])
             i = put(c, {"text/plain": a["text"].encode()}, title=a["title"], reading=a["reading"], template=1)

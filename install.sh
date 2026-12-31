@@ -2,21 +2,59 @@
 # Build and install Tile Home for the current user (no root needed).
 set -e
 cd "$(dirname "$0")"
+if [ "$(id -u)" = 0 ]; then echo "Run this as yourself, not as root."; exit 1; fi
+
+# --- what has to be there. Package names are those of Arch and CachyOS.
+need=""; nice=""
+have() { command -v "$1" >/dev/null 2>&1; }
+want() { need="$need $1"; }
+G="${GODOT:-}"
+[ -n "$G" ] || G=$(command -v godot || command -v godot4 || true)
+[ -n "$G" ] || { [ -x "$HOME/.local/bin/godot" ] && G="$HOME/.local/bin/godot"; } || want godot
+have kwin_wayland || want plasma-desktop
+have kwriteconfig6 || want kconfig
+have qdbus6 || want qt6-tools
+[ -x /usr/bin/python3 ] || want python
+/usr/bin/python3 -c "import dbus" 2>/dev/null || want python-dbus
+/usr/bin/python3 -c "import gi; gi.require_version('GdkPixbuf', '2.0')" 2>/dev/null || want "python-gobject gdk-pixbuf2"
+[ -x /usr/lib/qt6/bin/qml ] || [ -x /usr/lib64/qt6/bin/qml ] || have qml6 || want qt6-declarative
+ls -d /usr/lib*/qt6/qml/org/kde/layershell >/dev/null 2>&1 || want layer-shell-qt
+ls -d /usr/lib*/qt6/qml/org/kde/plasma/workspace/dbus >/dev/null 2>&1 || want plasma-workspace
+have ffmpeg || want ffmpeg
+have pactl || want libpulse
+have wpctl || want wireplumber
+if [ -n "$need" ]; then
+	echo "Tile Home needs these first:$need"
+	echo "On Arch or CachyOS:  sudo pacman -S --needed$need"
+	exit 1
+fi
+case "$("$G" --version 2>/dev/null)" in
+	4.[7-9]*|4.[1-9][0-9]*) ;;
+	*) echo "Godot 4.7 or newer is needed; $G says: $("$G" --version 2>/dev/null)"; exit 1 ;;
+esac
+have fd || have fdfind || nice="$nice fd"
+have nmcli || nice="$nice networkmanager"
+have bluetoothctl || nice="$nice bluez-utils"
+have kdeconnect-cli || nice="$nice kdeconnect"
+have spectacle || nice="$nice spectacle"
+have pdftoppm || nice="$nice poppler"
+
 D="$HOME/.local/share/tile-home"; A="$HOME/.local/share/applications"
 mkdir -p build "$D" "$A" "$HOME/.local/bin"
-G="${GODOT:-$HOME/.local/bin/godot}"
 "$G" --headless --path . --import
 "$G" --headless --path . --export-pack Linux build/tile-home.pck
 test -s build/tile-home.pck
 install -m644 build/tile-home.pck "$D/tile-home.pck.new" && mv "$D/tile-home.pck.new" "$D/tile-home.pck"
 ln -sfn "$(readlink -f "$G")" "$D/tile-home.bin"
-install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/find.py backend/find.qml backend/tray.py backend/tray.qml backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/clips.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
+install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/find.py backend/find.qml backend/lang.py backend/tray.py backend/tray.qml backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/clips.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
+mkdir -p "$D/lang" && install -m644 lang/en.json "$D/lang/"
 install -m755 bin/tile-home "$HOME/.local/bin/tile-home"
 cat > "$A/tile-home.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Tile Home
-Comment=大きなタイルのホーム画面
+Comment=A home screen with big tiles
+Comment[ja]=大きなタイルのホーム画面
 Exec=$HOME/.local/bin/tile-home
 Icon=$D/icon.svg
 Categories=Utility;
@@ -53,6 +91,18 @@ rm -rf "$T"/tile_home* && mkdir -p "$B" && cp -r tabbox/. "$B/"
 sed -i "s/\"Id\": \"tile_home\"/\"Id\": \"$L\"/" "$B/metadata.json"
 E="$HOME/.local/share/kwin/effects/tile_home_motion"
 rm -rf "$E" && mkdir -p "$E" && cp -r effect/. "$E/"
+# What was chosen before, for uninstall.sh.
+mkdir -p "$HOME/.config/tile-home"
+OLD=$(kreadconfig6 --file kwinrc --group TabBox --key LayoutName)
+case "$OLD" in tile_home*) ;; *) printf '%s' "$OLD" > "$HOME/.config/tile-home/tabbox-before" ;; esac
 kwriteconfig6 --file kwinrc --group TabBox --key LayoutName "$L"
 qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure || true
+[ -z "$nice" ] || echo "Not installed, some features are missing without them (quick file search, network, Bluetooth, phone, screenshots, PDF covers):$nice"
+if [ ! -w /dev/uinput ]; then
+	echo "Pasting from the clipboard page and the pad's pointer mode need /dev/uinput. To allow it for whoever sits at the computer:"
+	echo "  echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", OPTIONS+=\"static_node=uinput\", TAG+=\"uaccess\"' | sudo tee /etc/udev/rules.d/60-tile-home-uinput.rules"
+	echo "  echo uinput | sudo tee /etc/modules-load.d/uinput.conf"
+	echo "  and restart the computer"
+fi
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Start it from the KDE menu (Tile Home), or with ~/.local/bin/tile-home" ;; esac
 echo installed

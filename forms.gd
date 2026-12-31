@@ -89,9 +89,9 @@ static func new_names(mode: int, list: Array, a: String, b: String) -> Array:
 	return list.map(func(e): return a + stem(e) + b + ending(e))
 
 static func rename(m, list: Array, done: Callable) -> void:
-	const MODES := ["番号をつける", "文字を置きかえる", "文字を足す"]
-	const NAMES := [["名前", "最初の番号"], ["さがす文字", "置きかえる文字"], ["前に足す", "後ろに足す"]]
-	var p := panel(m, "%d個の名前を変える" % list.size(), Vector2(1160, 780))
+	var MODES := [L.t("番号をつける"), L.t("文字を置きかえる"), L.t("文字を足す")]
+	var NAMES := [[L.t("名前"), L.t("最初の番号")], [L.t("さがす文字"), L.t("置きかえる文字")], [L.t("前に足す"), L.t("後ろに足す")]]
+	var p := panel(m, L.t("%d個の名前を変える") % list.size(), Vector2(1160, 780))
 	var st := {mode = 0}
 	var tabs: Array[Item] = []
 	var heads := []
@@ -105,14 +105,14 @@ static func rename(m, list: Array, done: Callable) -> void:
 	for i in 5:
 		lines.append(words(m, "", Rect2(80, 342 + i * 48, 1000, 44), 24))
 		p.add_child(lines[i])
-	var go := button(m, p, Rect2(600, 640, 500, 84), "名前を変える", func(): pass)
-	button(m, p, Rect2(60, 640, 500, 84), "やめる", func(): m.close_overlay())
+	var go := button(m, p, Rect2(600, 640, 500, 84), L.t("名前を変える"), func(): pass)
+	button(m, p, Rect2(60, 640, 500, 84), L.t("やめる"), func(): m.close_overlay())
 	var show := func():
 		var n := new_names(st.mode, list, boxes[0].text, boxes[1].text)
 		for i in 5:
 			lines[i].text = ("%s   →   %s" % [list[i].name, n[i]]) if i < list.size() else ""
 		if list.size() > 5:
-			lines[4].text = "ほか %d個" % (list.size() - 4)
+			lines[4].text = L.t("ほか %d個") % (list.size() - 4)
 	var pick := func(i: int):
 		st.mode = i
 		for k in 3:
@@ -161,11 +161,11 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 		project = ""
 	var folders: bool = list.any(func(e): return e.kind == "folder")
 	var h := 836.0 if folders else 760.0
-	var p := panel(m, "タグとプロジェクト（%s）" % (list[0].name if list.size() == 1 else "%d個" % list.size()), Vector2(1160, h))
-	p.add_child(words(m, "タグ（「、」か「,」で区切る）", Rect2(60, 108, 1000, 34), 22))
-	var tags := field(m, p, Rect2(60, 146, 1040, 76), "、".join(had), "例: 旅行、仕事")
-	p.add_child(words(m, "プロジェクトID", Rect2(60, 354, 1000, 34), 22))
-	var proj := field(m, p, Rect2(60, 392, 1040, 76), project, "ばらばらです（入力すると全部そろえます）" if mixed else "例: P-001")
+	var p := panel(m, L.t("タグとプロジェクト（%s）") % (list[0].name if list.size() == 1 else L.t("%d個") % list.size()), Vector2(1160, h))
+	p.add_child(words(m, L.t("タグ（「、」か「,」で区切る）"), Rect2(60, 108, 1000, 34), 22))
+	var tags := field(m, p, Rect2(60, 146, 1040, 76), L.t("、").join(had), L.t("例: 旅行、仕事"))
+	p.add_child(words(m, L.t("プロジェクトID"), Rect2(60, 354, 1000, 34), 22))
+	var proj := field(m, p, Rect2(60, 392, 1040, 76), project, L.t("ばらばらです（入力すると全部そろえます）") if mixed else L.t("例: P-001"))
 	var sync := []
 	# Those used before, to press instead of typing.
 	for row in [[known.get("tags", []), 238.0, tags], [known.get("projects", []), 484.0, proj]]:
@@ -182,7 +182,7 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 					var now := split_tags(box.text)
 					if t in now: now.erase(t)
 					else: now.append(t)
-					box.text = "、".join(now)
+					box.text = L.t("、").join(now)
 				for s in sync: s.call(), "tab")
 			sync.append(func():
 				i.selected = box.text.strip_edges() == t if box == proj else t in split_tags(box.text)
@@ -206,13 +206,13 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 	for e in [tags, proj]:
 		e.text_changed.connect(func(_t): for s in sync: s.call())
 		e.text_submitted.connect(func(_t): ok.call())
-	button(m, p, Rect2(60, h - 140, 500, 84), "やめる", func(): m.close_overlay())
-	button(m, p, Rect2(600, h - 140, 500, 84), "決定", ok)
+	button(m, p, Rect2(60, h - 140, 500, 84), L.t("やめる"), func(): m.close_overlay())
+	button(m, p, Rect2(600, h - 140, 500, 84), L.t("決定"), ok)
 	tags.grab_focus()
 	tags.caret_column = tags.text.length()
 
 static func i_show(i: Item, on: bool) -> void:
-	i.title = ("✓  " if on else "") + "フォルダーの中身すべてにも付ける"
+	i.title = ("✓  " if on else "") + L.t("フォルダーの中身すべてにも付ける")
 	i.selected = on
 	i.queue_redraw()
 
@@ -221,7 +221,7 @@ static func i_show(i: Item, on: bool) -> void:
 static func filter(m, all: Array, want: Dictionary, done: Callable) -> void:
 	# The most used come first.
 	var rows := []
-	for k in [["project", "プロジェクト"], ["tag", "タグ"], ["album", "フォルダー"]]:
+	for k in [["project", L.t("プロジェクト")], ["tag", L.t("タグ")], ["album", L.t("フォルダー")]]:
 		var n := {}
 		for e in all:
 			for v in (e.get("tags", []) if k[0] == "tag" else [e.get(k[0], "")]):
@@ -232,9 +232,9 @@ static func filter(m, all: Array, want: Dictionary, done: Callable) -> void:
 		if names.size():
 			rows.append([k[0], k[1], names])
 	var h := 380.0 + rows.size() * 118
-	var p := panel(m, "さがす", Vector2(1160, h))
+	var p := panel(m, L.t("さがす"), Vector2(1160, h))
 	var now := want.duplicate()
-	var box := field(m, p, Rect2(60, 112, 1040, 76), want.get("text", ""), "名前、タグ、プロジェクトID、フォルダー")
+	var box := field(m, p, Rect2(60, 112, 1040, 76), want.get("text", ""), L.t("名前、タグ、プロジェクトID、フォルダー"))
 	var ok := func():
 		now.erase("text")
 		if box.text.strip_edges() != "":
@@ -261,11 +261,11 @@ static func filter(m, all: Array, want: Dictionary, done: Callable) -> void:
 			x += w + 10
 		y += 118
 	box.text_submitted.connect(func(_t): ok.call())
-	button(m, p, Rect2(60, h - 124, 500, 84), "すべて表示に戻す" if want.size() else "やめる", func():
+	button(m, p, Rect2(60, h - 124, 500, 84), L.t("すべて表示に戻す") if want.size() else L.t("やめる"), func():
 		m.close_overlay()
 		if want.size():
 			done.call({}))
-	button(m, p, Rect2(600, h - 124, 500, 84), "さがす", ok)
+	button(m, p, Rect2(600, h - 124, 500, 84), L.t("さがす"), ok)
 	box.grab_focus()
 	box.caret_column = box.text.length()
 
@@ -282,45 +282,45 @@ static func bytes(n: float) -> String:
 
 static func date(t: int) -> String:
 	var d := Time.get_datetime_dict_from_unix_time(t + Time.get_time_zone_from_system().bias * 60)
-	return "%d年%d月%d日  %d:%02d" % [d.year, d.month, d.day, d.hour, d.minute]
+	return L.date(d, true) + "  %d:%02d" % [d.hour, d.minute]
 
 static func details(m, list: Array, d: Dictionary) -> void:
 	var rows := []
 	if list.size() == 1:
-		rows.append(["場所", list[0].id.get_base_dir()])
-	rows.append(["大きさ", bytes(d.size)])
+		rows.append([L.t("場所"), list[0].id.get_base_dir()])
+	rows.append([L.t("大きさ"), bytes(d.size)])
 	if list.size() > 1 or list[0].kind == "folder":
 		var inner: int = d.folders - (1 if list.size() == 1 else 0)
-		rows.append(["ファイル数", "%d個" % d.files + ("（フォルダー %d個）" % inner if inner else "")])
-	rows.append(["最終更新日", date(d.mtime)])
+		rows.append([L.t("ファイル数"), L.t("%d個") % d.files + (L.t("（フォルダー %d個）") % inner if inner else "")])
+	rows.append([L.t("最終更新日"), date(d.mtime)])
 	if d.has("pixels"):
-		rows.append(["画像の大きさ", d.pixels])
+		rows.append([L.t("画像の大きさ"), d.pixels])
 	if d.has("seconds"):
-		rows.append(["長さ", "%d:%02d" % [int(d.seconds) / 60, int(d.seconds) % 60]])
+		rows.append([L.t("長さ"), "%d:%02d" % [int(d.seconds) / 60, int(d.seconds) % 60]])
 	if list.size() == 1:
-		rows.append(["タグ", "、".join(d.get("tags", [])) if d.has("tags") else "なし"])
-		rows.append(["プロジェクトID", d.get("project", "なし")])
+		rows.append([L.t("タグ"), L.t("、").join(d.get("tags", [])) if d.has("tags") else L.t("なし")])
+		rows.append([L.t("プロジェクトID"), d.get("project", L.t("なし"))])
 	var h := 250.0 + rows.size() * 62
-	var p := panel(m, list[0].name if list.size() == 1 else "%d個のプロパティ" % list.size(), Vector2(960, h))
+	var p := panel(m, list[0].name if list.size() == 1 else L.t("%d個のプロパティ") % list.size(), Vector2(960, h))
 	for i in rows.size():
 		p.add_child(words(m, rows[i][0], Rect2(70, 112 + i * 62, 260, 56), 24))
 		p.add_child(words(m, rows[i][1], Rect2(330, 112 + i * 62, 570, 56), 26, true))
 	m.quiet = true
-	button(m, p, Rect2(180, h - 116, 600, 84), "閉じる", func(): m.close_overlay()).grab_focus()
+	button(m, p, Rect2(180, h - 116, 600, 84), L.t("閉じる"), func(): m.close_overlay()).grab_focus()
 
 # --- a template for the clipboard
 
 static func template(m, e: Dictionary, text: String, done: Callable) -> void:
 	var words_too: bool = e.is_empty() or e.what == "text"
 	var h := 860.0 if words_too else 480.0
-	var p := panel(m, "テンプレート", Vector2(1160, h))
-	p.add_child(words(m, "名前", Rect2(60, 104, 500, 34), 22))
-	var title := field(m, p, Rect2(60, 142, 510, 76), e.get("title", ""), "例: いつもの挨拶")
-	p.add_child(words(m, "よみ（入力中にこの文字で見つかります）", Rect2(590, 104, 510, 34), 22))
-	var reading := field(m, p, Rect2(590, 142, 510, 76), e.get("reading", ""), "例: あいさつ")
+	var p := panel(m, L.t("テンプレート"), Vector2(1160, h))
+	p.add_child(words(m, L.t("名前"), Rect2(60, 104, 500, 34), 22))
+	var title := field(m, p, Rect2(60, 142, 510, 76), e.get("title", ""), L.t("例: いつもの挨拶"))
+	p.add_child(words(m, L.t("よみ（入力中にこの文字で見つかります）"), Rect2(590, 104, 510, 34), 22))
+	var reading := field(m, p, Rect2(590, 142, 510, 76), e.get("reading", ""), L.t("例: あいさつ"))
 	var body := TextEdit.new()
 	if words_too:
-		p.add_child(words(m, "貼り付ける文章", Rect2(60, 236, 500, 34), 22))
+		p.add_child(words(m, L.t("貼り付ける文章"), Rect2(60, 236, 500, 34), 22))
 		body.text = text
 		body.position = Vector2(60, 274)
 		body.size = Vector2(1040, 440)
@@ -344,7 +344,7 @@ static func template(m, e: Dictionary, text: String, done: Callable) -> void:
 	var ok := func():
 		var a := {title = title.text.strip_edges(), reading = reading.text.strip_edges(), text = body.text if words_too else ""}
 		if words_too and a.text.strip_edges() == "":
-			m.toast("貼り付ける文章を入れてください")
+			m.toast(L.t("貼り付ける文章を入れてください"))
 			return
 		if a.title == "":
 			a.title = a.text.strip_edges().get_slice("\n", 0).left(30) if words_too else e.name
@@ -352,6 +352,6 @@ static func template(m, e: Dictionary, text: String, done: Callable) -> void:
 		done.call(a)
 	title.text_submitted.connect(func(_t): reading.grab_focus())
 	reading.text_submitted.connect(func(_t): body.grab_focus() if words_too else ok.call())
-	button(m, p, Rect2(60, h - 116, 500, 84), "やめる", func(): m.close_overlay())
-	button(m, p, Rect2(600, h - 116, 500, 84), "保存する", ok)
+	button(m, p, Rect2(60, h - 116, 500, 84), L.t("やめる"), func(): m.close_overlay())
+	button(m, p, Rect2(600, h - 116, 500, 84), L.t("保存する"), ok)
 	title.grab_focus()

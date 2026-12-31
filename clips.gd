@@ -21,23 +21,27 @@ var keep := ""
 func _init(main, page: Control) -> void:
 	m = main
 	root = page
+	var left := 0.0
 	for i in 2:
-		var t := Item.new(m, "tab", ["履歴", "テンプレート"][i])
+		var t := Item.new(m, "tab", [L.t("履歴"), L.t("テンプレート")][i])
 		t.focus_mode = Control.FOCUS_NONE
-		t.position = Vector2(m.MARGIN + i * 158, 150)
-		t.size = Vector2(150 if i == 0 else 220, 56)
+		var w := L.wide(t.title, 150 if i == 0 else 220, 56)
+		t.position = Vector2(m.MARGIN + left, 150)
+		t.size = Vector2(w, 56)
+		left += w + 8
 		t.pressed.connect(func(): pick(i))
 		root.add_child(t)
 		tabs.append(t)
 	var right := 0.0
-	for b in [["テンプレートを作る", "plus", 306, edit.bind({})], ["さがす", "find", 170, search]]:
+	for b in [[L.t("テンプレートを作る"), "plus", 306, edit.bind({})], [L.t("さがす"), "find", 170, search]]:
 		var i := Item.new(m, "tab", b[0])
 		i.icon = b[1]
 		i.focus_mode = Control.FOCUS_NONE
-		i.size = Vector2(b[2], 56)
+		var w := L.wide(b[0], b[2], 96)
+		i.size = Vector2(w, 56)
 		i.pressed.connect(b[3])
 		root.add_child(i)
-		right += b[2] + 12
+		right += w + 12
 		var x := right - 12
 		var place := func(): i.position = Vector2(root.size.x - m.MARGIN - x, 150)
 		root.resized.connect(place)
@@ -82,7 +86,7 @@ func fill() -> void:
 	var low := words.to_lower()
 	var list := all.filter(func(e): return e.template == (tab == 1) and (low == "" or low in (e.name + " " + e.reading + " " + e.text).to_lower()))
 	empty.visible = list.is_empty()
-	empty.text = "見つかりませんでした" if words != "" else (["まだ何もコピーしていません" if history else "履歴は止めてあります", "よく使う文章を「テンプレートを作る」で登録できます"][tab])
+	empty.text = L.t("見つかりませんでした") if words != "" else ([L.t("まだ何もコピーしていません") if history else L.t("履歴は止めてあります"), L.t("よく使う文章を「テンプレートを作る」で登録できます")][tab])
 	var w := floorf((root.size.x - 2 * m.MARGIN - (grid.columns - 1) * 24) / grid.columns)
 	var target: Item
 	for e in list:
@@ -135,40 +139,40 @@ func up() -> bool:
 	return false
 
 func title() -> String:
-	return "クリップボード" + ("  ›  " + words if words != "" else "")
+	return L.t("クリップボード") + ("  ›  " + words if words != "" else "")
 
 func share_current() -> void:
 	pass
 
 func use(e: Dictionary) -> void:
 	if e.get("gone", false):
-		m.toast("元のファイルが見つかりません")
+		m.toast(L.t("元のファイルが見つかりません"))
 		return
 	m.api(["clips", "copy", JSON.stringify({id = e.id})], func(d):
 		if not d.get("ok", false):
-			m.toast("コピーできませんでした")
+			m.toast(L.t("コピーできませんでした"))
 		elif back_to != "" and m.page == "clips" and m.windows.any(func(w): return w.id == back_to):
 			var id := back_to
 			m.switch_to(id)
 			m.cmd("paste:" + id)
 		else:
-			m.toast("コピーしました。貼りたいところで Ctrl+V を押してください"))
+			m.toast(L.t("コピーしました。貼りたいところで Ctrl+V を押してください")))
 
 func menu(e: Dictionary) -> void:
-	var b := [["貼り付ける" if back_to != "" else "コピーする", use.bind(e), false]]
-	b.append(["編集する" if e.template else "テンプレートにする", edit.bind(e), false])
-	b.append(["消す", func(): change("delete", {ids = [e.id]}, "消しました"), true])
+	var b := [[L.t("貼り付ける") if back_to != "" else L.t("コピーする"), use.bind(e), false]]
+	b.append([L.t("編集する") if e.template else L.t("テンプレートにする"), edit.bind(e), false])
+	b.append([L.t("消す"), func(): change("delete", {ids = [e.id]}, L.t("消しました")), true])
 	b.append_array(page_buttons())
 	m.dialog(e.name.left(30), b)
 
 func page_menu() -> void:
-	m.dialog("クリップボード", page_buttons())
+	m.dialog(L.t("クリップボード"), page_buttons())
 
 func page_buttons() -> Array:
-	return [["入力中の候補を%s" % ("止める" if suggest else "出す"), func(): change("set", {name = "suggest", on = not suggest}, "入力中の候補を%s" % ("止めました" if suggest else "出します")), false],
-		["履歴を残すのを%s" % ("止める" if history else "再開する"), func(): change("set", {name = "history", on = not history}, "履歴を%s" % ("止めました" if history else "残します")), false],
-		["履歴を全部消す", func(): m.dialog("履歴を全部消しますか？（テンプレートは残ります）", [["やめる", Callable(), false], ["全部消す", func(): change("clear", {}, "履歴を消しました"), true]]), true],
-		["閉じる", Callable(), false]]
+	return [[L.t("入力中の候補を止める") if suggest else L.t("入力中の候補を出す"), func(): change("set", {name = "suggest", on = not suggest}, L.t("入力中の候補を止めました") if suggest else L.t("入力中の候補を出します")), false],
+		[L.t("履歴を残すのを止める") if history else L.t("履歴を残すのを再開する"), func(): change("set", {name = "history", on = not history}, L.t("履歴を止めました") if history else L.t("履歴を残します")), false],
+		[L.t("履歴を全部消す"), func(): m.dialog(L.t("履歴を全部消しますか？（テンプレートは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("全部消す"), func(): change("clear", {}, L.t("履歴を消しました")), true]]), true],
+		[L.t("閉じる"), Callable(), false]]
 
 func change(op: String, a: Dictionary, done: String) -> void:
 	m.api(["clips", op, JSON.stringify(a)], func(d):
@@ -177,10 +181,10 @@ func change(op: String, a: Dictionary, done: String) -> void:
 			m.toast(done)
 			load_all()
 		else:
-			m.toast(d.get("error", "うまくいきませんでした")))
+			m.toast(d.get("error", L.t("うまくいきませんでした"))))
 
 func search() -> void:
-	m.ask("さがす", words, func(t):
+	m.ask(L.t("さがす"), words, func(t):
 		set_words(t)
 		fill())
 
@@ -195,4 +199,4 @@ func edit(e: Dictionary) -> void:
 func save(a: Dictionary, e: Dictionary) -> void:
 	a.id = e.get("id", "")
 	tab = 1
-	change("save", a, "テンプレートを保存しました")
+	change("save", a, L.t("テンプレートを保存しました"))

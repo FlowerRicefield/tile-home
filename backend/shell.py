@@ -22,6 +22,7 @@ import dbus.service
 
 import notes
 import find
+import lang
 import pad
 import supers
 import ring
@@ -307,7 +308,7 @@ class Shell(dbus.service.Object):
             def check(_):
                 if os.path.exists(path):          # nobody took it: do not send it much later
                     os.remove(path)
-                    say('{"ev":"toast","text":"Hermesに送れませんでした"}')
+                    say(json.dumps({"ev": "toast", "text": lang.t("Hermesに送れませんでした")}))
                 return 0
             after(90000, check)
         say(json.dumps({**e, "ev": "found", "front": self.front is not None or self.away}, ensure_ascii=False))
@@ -333,7 +334,7 @@ class Shell(dbus.service.Object):
             try:
                 s = tray_answer(str(what), str(key), int(i))
             except Exception:
-                s = {"rows": [{"type": "none", "label": "応答がありませんでした", "enabled": False}], "key": str(key)}
+                s = {"rows": [{"type": "none", "label": lang.t("応答がありませんでした"), "enabled": False}], "key": str(key)}
             s["dark"] = dark()
             idle(lambda: ok(json.dumps(s, ensure_ascii=False)))
         threading.Thread(target=work, daemon=True).start()
@@ -444,10 +445,10 @@ def tray_answer(what, key, i):
         if what == "list":
             rows = [{"type": "app", "key": t["key"], "label": t["name"], "note": t["sub"], "own": t["own"], "menu": t["menu"],
                      "pic": "file://" + urllib.parse.quote(t["icon"]) if t["icon"] else ""} for t in tray.items(b)]
-            return {"key": "", "rows": rows or [{"type": "none", "label": "常駐しているアプリはありません", "enabled": False}]}
+            return {"key": "", "rows": rows or [{"type": "none", "label": lang.t("常駐しているアプリはありません"), "enabled": False}]}
         title = what[5:] or next((t["name"] for t in tray.items(b) if t["key"] == key), "")
         return {"key": key, "title": title, "rows": tray.menu(b, key, i)
-                or [{"type": "none", "label": "メニューはありません", "enabled": False}]}
+                or [{"type": "none", "label": lang.t("メニューはありません"), "enabled": False}]}
     finally:
         b.close()
 
@@ -472,7 +473,7 @@ def round_pointer(on):
 def screenshot():
     base = os.environ.get("TILE_HOME_FILES")
     base = base + "/画像" if base else th.run(["xdg-user-dir", "PICTURES"]).strip() or os.path.expanduser("~")
-    path = os.path.join(base, "スクリーンショット", time.strftime("%Y-%m-%d_%H-%M-%S.png"))
+    path = os.path.join(base, lang.t("スクリーンショット"), time.strftime("%Y-%m-%d_%H-%M-%S.png"))
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         subprocess.run(["spectacle", "-b", "-n", "-f", "-o", path], capture_output=True, timeout=15)
@@ -522,8 +523,8 @@ def fresh(path):
     KWin outlives our updates and remembers both folder listings and compiled QML, so a
     file added or changed in a folder it has already read would fail to load or stay old.
     """
-    with open(path, "rb") as f:
-        data = f.read()
+    with open(path, encoding="utf-8") as f:
+        data = lang.render(f.read()).encode()
     folder = os.path.join(th.CACHE, "qml", hashlib.md5(data).hexdigest())
     copy = os.path.join(folder, os.path.basename(path))
     if not os.path.exists(copy):
@@ -541,7 +542,7 @@ def load(name, file):
     if file.endswith(".qml"):
         sc.loadDeclarativeScript(fresh(path), name, signature="ss")
     else:
-        sc.loadScript(path, name, signature="ss")
+        sc.loadScript(fresh(path), name, signature="ss")
     # Not /Scripting/Script<n>.run: KWin reuses those numbers after an unload, so
     # they can point at someone else's script. start() runs whatever is not running yet.
     sc.start(reply_handler=lambda: None, error_handler=lambda e: say('{"ev":"error"}'))
@@ -576,7 +577,7 @@ def finder_start():
     env = {**os.environ, "QT_WAYLAND_DISABLE_WINDOWDECORATION": "1", "QT_FORCE_STDERR_LOGGING": "1", "QT_QUICK_CONTROLS_STYLE": "Basic"}
     env.pop("QT_WAYLAND_SHELL_INTEGRATION", None)
     try:
-        finder = subprocess.Popen(["setpriv", "--pdeathsig", "TERM", qml, os.path.join(HERE, "find.qml")], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        finder = subprocess.Popen(["setpriv", "--pdeathsig", "TERM", qml, fresh(os.path.join(HERE, "find.qml"))], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     except OSError as e:
         print("find.qml:", e, file=sys.stderr, flush=True)
 

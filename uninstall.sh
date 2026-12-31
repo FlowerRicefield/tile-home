@@ -1,12 +1,29 @@
 #!/bin/sh
-# Remove Tile Home (settings in ~/.config/tile-home are kept).
-pkill -u "$(id -u)" -x tile-home.bin; sleep 3
-# Give the Super key back to KDE, in case Tile Home did not get to it
-/usr/bin/python3 "$HOME/.local/share/tile-home/supers.py" || true
-/usr/bin/python3 "$HOME/.local/share/tile-home/ring.py" || true
+# Remove Tile Home and give everything back to KDE.
+#   ./uninstall.sh          keeps your settings, clipboard history and templates
+#   ./uninstall.sh --all    removes those too
+C="$HOME/.config/tile-home"
+pkill -u "$(id -u)" -x tile-home.bin && sleep 3
+# Give the Super key and the pointer back, in case Tile Home did not get to it
+if [ -d "$HOME/.local/share/tile-home" ]; then
+	/usr/bin/python3 "$HOME/.local/share/tile-home/supers.py" 2>/dev/null || true
+	/usr/bin/python3 "$HOME/.local/share/tile-home/ring.py" 2>/dev/null || true
+fi
 rm -rf "$HOME/.local/share/icons/TileHomeRing" "$HOME/.local/share/tile-home" "$HOME/.cache/tile-home"
 rm -f "$HOME/.local/share/fcitx5/addon/tilehomesuggest.conf" "$HOME/.local/bin/tile-home" "$HOME/.local/share/applications/tile-home.desktop" "$HOME/.config/autostart/tile-home.desktop"
-rm -rf "$HOME/.hermes/desktop-plugins/tile-home-ask"
+rm -rf "$HOME/.hermes/desktop-plugins/tile-home-ask" "$HOME/.config/systemd/user/app-tile\\x2dhome@autostart.service.d"
 rm -rf "$HOME"/.local/share/kwin/tabbox/tile_home* "$HOME/.local/share/kwin/effects/tile_home_motion"
-kwriteconfig6 --file kwinrc --group TabBox --key LayoutName --delete
-qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure
+if [ -s "$C/tabbox-before" ]; then
+	kwriteconfig6 --file kwinrc --group TabBox --key LayoutName "$(cat "$C/tabbox-before")"
+else
+	kwriteconfig6 --file kwinrc --group TabBox --key LayoutName --delete
+fi
+rm -f "$C/tabbox-before"
+qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure 2>/dev/null
+systemctl --user daemon-reload 2>/dev/null
+if [ "$1" = --all ]; then
+	rm -rf "$C" "$HOME/.local/share/tile-home-clips"
+else
+	echo "Kept: ~/.config/tile-home (settings) and ~/.local/share/tile-home-clips (clipboard history). ./uninstall.sh --all removes them."
+fi
+echo removed

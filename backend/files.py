@@ -10,6 +10,8 @@ import subprocess
 import time
 import zipfile
 
+import lang
+
 HOME = os.environ.get("TILE_HOME_FILES") or os.path.expanduser("~")
 THUMBS = os.path.join(os.path.expanduser("~"), ".cache", "tile-home", "thumbs")
 IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".avif", ".heic", ".tif", ".tiff", ".jxl"}
@@ -56,9 +58,9 @@ def kind_of(name):
 
 
 def places():
-    res = [("ダウンロード", user_dir("DOWNLOAD", "ダウンロード")), ("ドキュメント", user_dir("DOCUMENTS", "ドキュメント")),
-           ("画像", user_dir("PICTURES", "画像")), ("ビデオ", user_dir("VIDEOS", "ビデオ")),
-           ("音楽", user_dir("MUSIC", "音楽")), ("デスクトップ", user_dir("DESKTOP", "デスクトップ")), ("ホーム", HOME)]
+    res = [(lang.t("ダウンロード"), user_dir("DOWNLOAD", lang.t("ダウンロード"))), (lang.t("ドキュメント"), user_dir("DOCUMENTS", lang.t("ドキュメント"))),
+           (lang.t("画像"), user_dir("PICTURES", lang.t("画像"))), (lang.t("ビデオ"), user_dir("VIDEOS", lang.t("ビデオ"))),
+           (lang.t("音楽"), user_dir("MUSIC", lang.t("音楽"))), (lang.t("デスクトップ"), user_dir("DESKTOP", lang.t("デスクトップ"))), (lang.t("ホーム"), HOME)]
     media = os.path.join("/run/media", os.environ.get("USER", ""))
     if os.path.isdir(media):
         res += [(n, os.path.join(media, n)) for n in sorted(os.listdir(media))]
@@ -164,11 +166,11 @@ def rename_many(pairs):
     froms = {p for p, _ in pairs}
     news = [os.path.join(os.path.dirname(p), n) for p, n in pairs]
     if any(bad_name(n) or len(n.encode()) > 255 for _, n in pairs):
-        return {"ok": False, "error": "使えない名前があります"}
+        return {"ok": False, "error": lang.t("使えない名前があります")}
     if len(set(news)) < len(news):
-        return {"ok": False, "error": "同じ名前が2つできてしまいます"}
+        return {"ok": False, "error": lang.t("同じ名前が2つできてしまいます")}
     if any(os.path.lexists(n) and n not in froms for n in news):
-        return {"ok": False, "error": "同じ名前のものがあります"}
+        return {"ok": False, "error": lang.t("同じ名前のものがあります")}
     done = []
     try:
         for i, (p, _) in enumerate(pairs):
@@ -197,7 +199,7 @@ def pack(paths):
     folder = os.path.dirname(paths[0])
     first = os.path.basename(paths[0])
     if len(paths) > 1:
-        name = os.path.basename(folder) or "まとめ"
+        name = os.path.basename(folder) or lang.t("まとめ")
     else:
         name = first if os.path.isdir(paths[0]) else os.path.splitext(first)[0]
     dst = free_name(folder, name + ".zip")
@@ -280,7 +282,7 @@ def convert(paths, to):
             if os.path.exists(tmp):
                 os.remove(tmp)
     return {"ok": bool(made), "path": made[0] if made else "", "count": len(made), "failed": failed,
-            "error": "" if made else "変換できませんでした"}
+            "error": "" if made else lang.t("変換できませんでした")}
 
 
 def details(paths):
@@ -349,9 +351,9 @@ def many(op, a):
 
 
 def why(e):
-    return {errno.ENOENT: "元のファイルが見つかりません", errno.EACCES: "書き込みが許可されていません",
-            errno.EPERM: "書き込みが許可されていません", errno.EROFS: "書き込みが許可されていません",
-            errno.ENOSPC: "空き容量が足りません", errno.ENOTSUP: "この場所のファイルにはタグを付けられません"}.get(getattr(e, "errno", None), "うまくいきませんでした")
+    return {errno.ENOENT: lang.t("元のファイルが見つかりません"), errno.EACCES: lang.t("書き込みが許可されていません"),
+            errno.EPERM: lang.t("書き込みが許可されていません"), errno.EROFS: lang.t("書き込みが許可されていません"),
+            errno.ENOSPC: lang.t("空き容量が足りません"), errno.ENOTSUP: lang.t("この場所のファイルにはタグを付けられません")}.get(getattr(e, "errno", None), lang.t("うまくいきませんでした"))
 
 
 def entry(e):
@@ -395,9 +397,9 @@ def gallery():
         seen.add(real)
         res.append({"id": p, "name": os.path.basename(p), "kind": kind, "group": GROUPS[kind], "mtime": mt, "album": album, **labels(p)})
 
-    for name, root in (("画像", user_dir("PICTURES", "画像")), ("ビデオ", user_dir("VIDEOS", "ビデオ")), ("音楽", user_dir("MUSIC", "音楽")),
-                       ("ドキュメント", user_dir("DOCUMENTS", "ドキュメント")), ("ダウンロード", user_dir("DOWNLOAD", "ダウンロード")),
-                       ("デスクトップ", user_dir("DESKTOP", "デスクトップ"))):
+    for name, root in ((lang.t("画像"), user_dir("PICTURES", lang.t("画像"))), (lang.t("ビデオ"), user_dir("VIDEOS", lang.t("ビデオ"))), (lang.t("音楽"), user_dir("MUSIC", lang.t("音楽"))),
+                       (lang.t("ドキュメント"), user_dir("DOCUMENTS", lang.t("ドキュメント"))), (lang.t("ダウンロード"), user_dir("DOWNLOAD", lang.t("ダウンロード"))),
+                       (lang.t("デスクトップ"), user_dir("DESKTOP", lang.t("デスクトップ")))):
         if os.path.realpath(root) == os.path.realpath(HOME):      # an unset folder points at the home folder
             continue
         for dp, dns, fns in os.walk(root):
@@ -505,15 +507,15 @@ def operate(op, *a):
         if op == "rename":
             dst = os.path.join(os.path.dirname(a[0]), a[1])
             if bad_name(a[1]):
-                return {"ok": False, "error": "その名前は使えません"}
+                return {"ok": False, "error": lang.t("その名前は使えません")}
             if os.path.lexists(dst):
-                return {"ok": False, "error": "同じ名前のものがあります"}
+                return {"ok": False, "error": lang.t("同じ名前のものがあります")}
             os.rename(a[0], dst)
             follow(a[0], dst)
             return {"ok": True, "path": dst}
         if op == "mkdir":
             if bad_name(a[1]):
-                return {"ok": False, "error": "その名前は使えません"}
+                return {"ok": False, "error": lang.t("その名前は使えません")}
             dst = free_name(a[0], a[1])
             os.mkdir(dst)
             return {"ok": True, "path": dst}
@@ -521,7 +523,7 @@ def operate(op, *a):
             src, folder = a
             real = os.path.realpath(src)
             if os.path.isdir(src) and (os.path.realpath(folder) + os.sep).startswith(real + os.sep):
-                return {"ok": False, "error": "フォルダーを自分の中には入れられません"}
+                return {"ok": False, "error": lang.t("フォルダーを自分の中には入れられません")}
             if op == "move" and os.path.dirname(real) == os.path.realpath(folder):
                 return {"ok": True, "path": src}
             dst = free_name(folder, os.path.basename(src))
