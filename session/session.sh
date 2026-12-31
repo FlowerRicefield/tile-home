@@ -21,7 +21,8 @@ case "$1" in
 			sleep 0.25
 		done
 		sleep 0.5
-		systemctl --user stop --no-block plasma-ksplash.service
+		systemctl --user stop plasma-ksplash.service
+		systemctl --user reset-failed plasma-ksplash.service 2>/dev/null
 		pkill -u "$(id -u)" -x ksplashqml
 		exit 0 ;;
 esac
