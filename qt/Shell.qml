@@ -124,7 +124,11 @@ Item {
         });
     }
     function thing(parent, kind, title, icon, props) {
-        return thingC.createObject(parent, Object.assign({ m: m, kind: kind, title: title ?? "", icon: icon ?? "" }, props ?? {}));
+        const p = Object.assign({ m: m, kind: kind, title: title ?? "", icon: icon ?? "" }, props ?? {}), info = p.info;
+        delete p.info;
+        const o = thingC.createObject(parent, p);
+        if (info) o.info = info;            // afterwards: createObject would hand over a copy, and it is compared with ===
+        return o;
     }
     function field(parent, x, y, w, h, props) { return fieldC.createObject(parent, Object.assign({ m: m, x: x, y: y, width: w, height: h }, props ?? {})); }
     function words(parent, text, box, size, strong, props) {
@@ -150,7 +154,7 @@ Item {
     readonly property var cubic: k => 1 - Math.pow(1 - k, 3)
     readonly property var line: k => k
     function tween(time, ease, step, done, wait) {
-        const t = { time, ease, step, done, at: -(wait ?? 0), dead: false, kill() { t.dead = true; } };
+        const t = { time, ease, step, done, born: Date.now() + (wait ?? 0) * 1000, dead: false, kill() { t.dead = true; } };
         tweens.push(t); wake();
         return t;
     }
@@ -163,9 +167,10 @@ Item {
         const left = [];
         for (const t of now) {
             if (t.dead) continue;
-            t.at += dt;
-            if (t.at < 0) { left.push(t); continue; }
-            const k = t.time > 0 ? Math.min(1, t.at / t.time) : 1;
+            // By the clock, not by counting pictures: the window of an app moves along at its own pace (effect/).
+            const at = (Date.now() - t.born) / 1000;
+            if (at < 0) { left.push(t); continue; }
+            const k = t.time > 0 ? Math.min(1, at / t.time) : 1;
             t.step(t.ease(k));
             if (k >= 1) { t.dead = true; if (t.done) t.done(); } else left.push(t);
         }

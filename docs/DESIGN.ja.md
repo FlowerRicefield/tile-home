@@ -128,11 +128,17 @@
 - KDEの起動画面を閉じるのはplasmashellの役目だったので、代わりに `splash` が閉じる。
 - 確認は `bash tests/clean/login.sh`（ログインからログアウトまで、Dockerの中で）。
 
-## Qt版のホーム画面（試作）
+## Qt版
 
-- `qt/home.qml` は、大きさ、色、動きの計算を `home.gd`、`item.gd`、`main.gd` からそのまま写したもの。どちらかを変えたら、もう一方も合わせる。
-- 影、枠、表紙、ぼかしは `qt/shaders/` にある。変えたら `sh qt/shaders/build.sh`（qt6-shadertoolsが必要）。
-- 今の画面との差は、`bash tests/sandbox.sh tests/qt_same.sh` のあと `python3 tests/qt_same.py 出力フォルダー` で測れる。残る差は文字と丸の縁だけで、全体の1%前後。
+画面を描く部分は、Godot版（`*.gd`）とQt版（`qt/`）の2つがあり、裏側（`backend/`）は同じものを使う。`tile-home use qt` と `tile-home use godot` で切り替わる。選んだほうは `~/.config/tile-home/ui`。
+
+- `qt/*.qml` は `.gd` を同じ分け方のまま移したもの（`HomePart` は `home.gd`、`StagePart` は `stage.gd`）。どちらかを変えたら、もう一方も合わせる。
+- `qt/host.cpp` は、QMLだけではできないことの受け持ち。補助プログラム、`shell.py` との通信、ファイル、画像、パッド（SDL3）、音、キーとクリックの先取り。`sh qt/build.sh` で作る。
+- キーで動く先は、Godotの `_get_focus_neighbor` と同じ式で決める（`Shell.qml` の `neighbor`）。
+- 動きは、コマ数ではなく時計で進める。Qtのふつうの描き方は2コマ先まで描きためるので、カードが窓より遅れる。だから `QSG_RENDER_LOOP=basic` にしてある。
+- 絵の部品は `qt/shaders/`。変えたら `sh qt/shaders/build.sh`（qt6-shadertoolsが必要）。
+- テストは頭に `UI=qt` を付けると、Qt版で動く。同じテストを両方で走らせて `python3 tests/qt_same.py Godot側 Qt側` とすると、画素の差が出る。残る差は文字と丸の縁で、1%前後。
+- Qt版が1分以内に4回落ちたら、`bin/tile-home` がGodot版に戻す。
 
 ## plasmashellがいないとき
 

@@ -6,6 +6,20 @@ if [ "$1" = settings ]; then
 	shift
 	exec /usr/bin/python3 "$D/tune.py" "$@"
 fi
+# Which of the two versions draws the window, "godot" or "qt":  tile-home use qt
+UI="${TILE_HOME_FILES:-$HOME}/.config/tile-home/ui"
+ui() { [ -x "$D/tile-home.bin-qt" ] && [ "$(cat "$UI" 2>/dev/null)" = qt ] && echo qt || echo godot; }
+if [ "$1" = use ]; then
+	case "$2" in qt|godot) ;; *) echo "tile-home use qt|godot" >&2; exit 2 ;; esac
+	[ "$2" = godot ] || [ -x "$D/tile-home.bin-qt" ] || { echo "The Qt version is not installed; see qt/build.sh" >&2; exit 1; }
+	was=$(ui); mkdir -p "$(dirname "$UI")"; echo "$2" > "$UI"
+	shift 2
+	# The loop below, in the process that is running, opens the other one. Open apps stay.
+	if P=$(pgrep -u "$(id -u)" -f "^$D/tile-home.bin"); then
+		[ "$was" = "$(ui)" ] || kill $P
+		exit 0
+	fi
+fi
 if [ -z "$TILE_HOME_FILES" ] && pgrep -u "$(id -u)" -f "^$D/tile-home.bin" >/dev/null; then
 	exec /usr/bin/python3 "$D/th.py" raise
 fi
@@ -15,17 +29,20 @@ stop=""; falls=0
 trap 'stop=1; kill -TERM "$P" 2>/dev/null' TERM INT HUP
 while :; do
 	began=$(date +%s)
-	"$D/tile-home.bin" --main-pack "$D/tile-home.pck" "$@" &
+	now=$(ui)
+	if [ $now = qt ]; then "$D/tile-home.bin-qt" "$@" & else "$D/tile-home.bin" --main-pack "$D/tile-home.pck" "$@" & fi
 	P=$!
 	wait "$P"; code=$?
 	while kill -0 "$P" 2>/dev/null; do wait "$P"; code=$?; done     # a signal to us ends the wait early
 	[ -z "$stop" ] || exit 0
+	[ $now = "$(ui)" ] || { falls=0; sleep 1; continue; }      # the other version was asked for
 	case $code in
 		0|129|130|143) exit 0 ;;       # closed, or asked to end
 		75) falls=0; continue ;;       # wants to start again (another language)
 	esac
 	mkdir -p "$(dirname "$LOG")"; echo "$(date '+%F %T') ended with $code after $(($(date +%s) - began)) s" >> "$LOG"
 	[ $(($(date +%s) - began)) -lt 60 ] && falls=$((falls + 1)) || falls=1
+	if [ $falls -gt 3 ] && [ $now = qt ]; then echo godot > "$UI"; falls=0; echo "$(date '+%F %T') back to the Godot version" >> "$LOG"; fi
 	if [ $falls -gt 3 ]; then
 		/usr/bin/python3 "$D/th.py" super-back >/dev/null 2>&1
 		echo "Tile Home keeps ending; see $LOG" >&2

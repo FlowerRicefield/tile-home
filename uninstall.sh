@@ -10,7 +10,7 @@ if [ -d "$HOME/.local/share/tile-home" ]; then
 	/usr/bin/python3 "$HOME/.local/share/tile-home/ring.py" 2>/dev/null || true
 fi
 rm -rf "$HOME/.local/share/icons/TileHomeRing" "$HOME/.local/share/tile-home" "$HOME/.cache/tile-home"
-rm -f "$HOME/.local/share/fcitx5/addon/tilehomesuggest.conf" "$HOME/.local/bin/tile-home" "$HOME/.local/share/applications/tile-home.desktop" "$HOME/.config/autostart/tile-home.desktop"
+rm -f "$HOME/.local/share/fcitx5/addon/tilehomesuggest.conf" "$HOME/.local/bin/tile-home" "$HOME/.local/share/applications/tile-home.desktop" "$HOME/.local/share/applications/tile-home-qt.desktop" "$HOME/.local/share/applications/tile-home-godot.desktop" "$HOME/.config/autostart/tile-home.desktop"
 rm -rf "$HOME/.hermes/desktop-plugins/tile-home-ask" "$HOME/.hermes/skills/tile-home-settings" "$HOME/.config/systemd/user/app-tile\\x2dhome@autostart.service.d"
 rm -rf "$HOME"/.local/share/kwin/tabbox/tile_home* "$HOME/.local/share/kwin/effects/tile_home_motion"
 if [ -s "$C/tabbox-before" ]; then

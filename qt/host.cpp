@@ -6,6 +6,9 @@
 #include <QtQuick>
 #include <QtOpenGL/QOpenGLFramebufferObject>
 #include <SDL3/SDL.h>
+#undef signals                        // a name in GLib
+#include <librsvg/rsvg.h>
+#define signals Q_SIGNALS
 #include <csignal>
 #include <unistd.h>
 
@@ -17,13 +20,31 @@ static QMutex keptLock;
 static QImage readPicture(const QString &path, int most = 0)
 {
     if (path.endsWith(".svg", Qt::CaseInsensitive)) {
-        QImageReader r(path, "svg");
-        QSize s = r.size();
-        if (!s.isValid() || s.isEmpty())
+        // With librsvg: the reader of Qt knows no masks and filters, which leaves black boxes in some icons.
+        RsvgHandle *h = rsvg_handle_new_from_file(path.toUtf8().constData(), nullptr);
+        if (!h)
             return {};
-        const double k = 256.0 / qMax(s.width(), s.height());
-        r.setScaledSize((QSizeF(s) * k).toSize());
-        return r.read().convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        double w = 0, t = 0;
+        if (!rsvg_handle_get_intrinsic_size_in_pixels(h, &w, &t) || w <= 0 || t <= 0) {
+            gboolean a, b, box;
+            RsvgLength x, y;
+            RsvgRectangle v{0, 0, 1, 1};
+            rsvg_handle_get_intrinsic_dimensions(h, &a, &x, &b, &y, &box, &v);
+            w = box ? v.width : 1;
+            t = box ? v.height : 1;
+        }
+        const double k = 256.0 / qMax(w, t);
+        QImage im(qMax(1, qRound(w * k)), qMax(1, qRound(t * k)), QImage::Format_ARGB32_Premultiplied);
+        im.fill(Qt::transparent);
+        cairo_surface_t *s = cairo_image_surface_create_for_data(im.bits(), CAIRO_FORMAT_ARGB32, im.width(), im.height(), im.bytesPerLine());
+        cairo_t *cr = cairo_create(s);
+        const RsvgRectangle all{0, 0, double(im.width()), double(im.height())};
+        const bool ok = rsvg_handle_render_document(h, cr, &all, nullptr);
+        cairo_destroy(cr);
+        cairo_surface_flush(s);
+        cairo_surface_destroy(s);
+        g_object_unref(h);
+        return ok ? im : QImage();
     }
     QImageReader r(path);
     r.setDecideFormatFromContent(true);          // extensions lie sometimes
@@ -273,13 +294,45 @@ public:
     Q_INVOKABLE void blockPads(bool on) { blocked = on; }
     void startPads()
     {
-        if (sandbox)
+        const QString test = qEnvironmentVariable("TILE_HOME_PAD") + ".ui";
+        if (sandbox && !QFileInfo::exists(test))
             return;
+        if (sandbox)
+            SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x1234/0x5678");       // never a real one
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
             return;
+        if (sandbox)
+            testPad(test);
         m_tick.start(100, Qt::PreciseTimer, this);
+    }
+    void testPad(const QString &fifo)
+    {
+        // A pad that exists only in this process, moved with lines like "b 0 1" (button) and "a 0 -32768" (axis): tests/pad.sh
+        SDL_VirtualJoystickDesc d;
+        SDL_INIT_INTERFACE(&d);
+        d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        d.vendor_id = 0x1234;
+        d.product_id = 0x5678;
+        d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        d.name = "Test pad";
+        SDL_Joystick *j = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&d));
+        auto *f = new QFile(fifo, this);
+        if (!j || !f->open(QIODevice::ReadWrite | QIODevice::Unbuffered))
+            return;
+        connect(new QSocketNotifier(f->handle(), QSocketNotifier::Read, this), &QSocketNotifier::activated, this, [=]() {
+            char b[4096];
+            const auto n = ::read(f->handle(), b, sizeof b);
+            for (const QByteArray &l : QByteArray(b, qMax<qint64>(0, n)).split('\n')) {
+                const auto w = l.split(' ');
+                if (w.size() == 3 && w[0] == "b")
+                    SDL_SetJoystickVirtualButton(j, w[1].toInt(), w[2].toInt());
+                else if (w.size() == 3)
+                    SDL_SetJoystickVirtualAxis(j, w[1].toInt(), w[2].toInt());
+            }
+        });
     }
 
 signals:
@@ -515,6 +568,9 @@ int main(int argc, char **argv)
 {
     const bool had = qEnvironmentVariableIsSet("QT_WAYLAND_RECONNECT");
     qputenv("QT_WAYLAND_RECONNECT", "1");               // the window stays if KWin starts again
+    const bool loop = qEnvironmentVariableIsSet("QSG_RENDER_LOOP");
+    if (!loop)
+        qputenv("QSG_RENDER_LOOP", "basic");            // the threaded one draws two pictures ahead: a card then trails its window
     QGuiApplication::setDesktopFileName("Tile Home");   // by this name shell.js and the effect know the window
     QQuickWindow::setDefaultAlphaBuffer(false);
     QGuiApplication app(argc, argv);
@@ -581,6 +637,8 @@ int main(int argc, char **argv)
         }
         host.window->installEventFilter(&host);
         host.window->showFullScreen();
+        if (!loop)
+            qunsetenv("QSG_RENDER_LOOP");
         host.startPads();
         QMetaObject::invokeMethod(host.window, "begin");
         code = app.exec();

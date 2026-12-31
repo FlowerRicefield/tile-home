@@ -18,7 +18,8 @@ mkfifo $T/pad; exec 9<>$T/pad
 exec > $T/result 2>&1
 export WAYLAND_DISPLAY=wayland-recover; unset DISPLAY
 LOG=$TILE_HOME_CACHE/shell.log
-TILE_HOME_LOG=1 ${GODOT:-$HOME/.local/bin/godot} --path . --rendering-driver opengl3 > $T/app.log 2>&1 & G=$!
+if [ "$UI" = qt ]; then TILE_HOME_QML=$R/qt TILE_HOME_BACKEND=$R/backend/th.py TILE_HOME_LOG=1 $R/build/qt/tile-home-qt > $T/app.log 2>&1 & G=$!
+else TILE_HOME_LOG=1 ${GODOT:-$HOME/.local/bin/godot} --path . --rendering-driver opengl3 > $T/app.log 2>&1 & G=$!; fi
 now(){ grep -o 'pid [0-9]*' $LOG 2>/dev/null | tail -1 | cut -c5-; }
 alive(){ [ -n "$1" ] && [ -d /proc/$1 ] && ! grep -q '^State:.Z' /proc/$1/status; }
 scripts(){ for s in shell keys quick osd super; do printf "$s=%s " $(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded tile-home-$s); done; echo; }

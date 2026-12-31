@@ -34,6 +34,7 @@ KDE Plasmaを、ゲーム機のような大きいタイルのホーム画面で�
 - KDE Plasma 6（**Wayland**）
 - Arch LinuxかCachyOS。ほかでは試していません
 - Godot 4.7以降（画面の表示に使います）
+- なくても可: gcc、qt6-declarative、qt6-svg、librsvg、sdl3があると、Qtで描く版も入り、見比べられます（`tile-home use qt`、戻すときは `tile-home use godot`）
 
 Plasma 6.8、1920x1080の画面1つで作り、確認しています。複数の画面では試していません。
 

@@ -3,6 +3,7 @@ import QtQuick
 // Text in one of the two fonts. Either it stands on the line `base`, or it lies in the middle of `box` [x, y, width, height].
 Text {
     property bool strong: false
+    property bool dead: false           // so that Shell.clear() takes it away
     property real base: 0
     property var box: null
     property int size: 24

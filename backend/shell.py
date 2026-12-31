@@ -617,6 +617,9 @@ def load(name, file):
     sc = scripting()
     sc.unloadScript(name)
     path = os.path.join(HERE, file)
+    if file == "osd.qml":
+        shell.showing = None          # the question of the one that has just gone: an answer to it would be seen by nobody
+        shell.show_at = time.monotonic()
     if file.endswith(".qml"):
         sc.loadDeclarativeScript(fresh(path), name, signature="ss")
     elif file == "shell.js":

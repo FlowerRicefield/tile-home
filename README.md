@@ -34,6 +34,7 @@ Apps open inside Tile Home and shrink back into their tile, so you never fall ou
 - KDE Plasma 6 on **Wayland**
 - Arch Linux or CachyOS. Others may work, but have not been tried
 - Godot 4.7 or newer (it draws the interface)
+- Optional: gcc, qt6-declarative, qt6-svg, librsvg and sdl3 build a second version drawn with Qt, for comparison (`tile-home use qt`, and back with `tile-home use godot`)
 
 It is made and tested on Plasma 6.8 with one monitor at 1920x1080. Several monitors have not been tried.
 

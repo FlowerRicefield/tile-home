@@ -47,6 +47,21 @@ mkdir -p build "$D" "$A" "$HOME/.local/bin"
 test -s build/tile-home.pck
 install -m644 build/tile-home.pck "$D/tile-home.pck.new" && mv "$D/tile-home.pck.new" "$D/tile-home.pck"
 ln -sfn "$(readlink -f "$G")" "$D/tile-home.bin"
+# The version drawn with Qt, next to it:  tile-home use qt  (and back: tile-home use godot)
+rm -f "$A/tile-home-qt.desktop" "$A/tile-home-godot.desktop"
+if pkg-config --exists Qt6Quick Qt6OpenGL sdl3 librsvg-2.0 2>/dev/null && command -v g++ >/dev/null && sh qt/build.sh; then
+	install -m755 build/qt/tile-home-qt "$D/tile-home.bin-qt.new" && mv "$D/tile-home.bin-qt.new" "$D/tile-home.bin-qt"
+	rm -rf "$D/qml" && mkdir -p "$D/qml/shaders" "$D/fonts"
+	install -m644 qt/*.qml qt/qmldir "$D/qml/"; install -m644 qt/shaders/*.qsb "$D/qml/shaders/"
+	install -m644 fonts/*.ttf "$D/fonts/"; install -m644 icons.gd "$D/"
+	for v in qt:Qt godot:Godot; do
+		printf '[Desktop Entry]\nType=Application\nName=Tile Home (%s version)\nName[ja]=Tile Home（%s版）\nExec=%s use %s\nIcon=%s\nCategories=Utility;\nStartupNotify=false\n' ${v#*:} ${v#*:} "$HOME/.local/bin/tile-home" ${v%:*} "$D/icon.svg" > "$A/tile-home-${v%:*}.desktop"
+	done
+	ls /usr/lib*/libassimp.so* >/dev/null 2>&1 || nice="$nice assimp"
+else
+	rm -f "$D/tile-home.bin-qt"
+	echo "the Qt version was not built (it needs gcc, qt6-declarative, qt6-svg, librsvg and sdl3)"
+fi
 install -m644 backend/th.py backend/wm.py backend/shell.py backend/shell.js backend/keys.js backend/float.qml backend/quick.qml backend/find.py backend/find.qml backend/lang.py backend/health.py backend/status.py backend/fetch.py backend/drives.py backend/tune.py backend/standin.py backend/look.py backend/tray.py backend/files.py backend/previews.py backend/pad.py backend/ring.py backend/clip.py backend/clips.py backend/osk.qml backend/notes.py backend/supers.py backend/super.js backend/osd.qml icon.svg "$D/"
 mkdir -p "$D/lang" && install -m644 lang/en.json "$D/lang/"
 mkdir -p "$D/look" && install -m644 look/look.json "$D/look/"
@@ -105,7 +120,7 @@ OLD=$(kreadconfig6 --file kwinrc --group TabBox --key LayoutName)
 case "$OLD" in tile_home*) ;; *) printf '%s' "$OLD" > "$HOME/.config/tile-home/tabbox-before" ;; esac
 kwriteconfig6 --file kwinrc --group TabBox --key LayoutName "$L"
 qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure || true
-[ -z "$nice" ] || echo "Not installed, some features are missing without them (quick file search, network, Bluetooth, phone, screenshots, PDF covers):$nice"
+[ -z "$nice" ] || echo "Not installed, some features are missing without them (quick file search, network, Bluetooth, phone, screenshots, PDF covers, pictures of 3D files):$nice"
 if [ ! -w /dev/uinput ]; then
 	echo "Pasting from the clipboard page and the pad's pointer mode need /dev/uinput. To allow it for whoever sits at the computer:"
 	echo "  echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", OPTIONS+=\"static_node=uinput\", TAG+=\"uaccess\"' | sudo tee /etc/udev/rules.d/60-tile-home-uinput.rules"
