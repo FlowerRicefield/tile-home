@@ -3,7 +3,7 @@
 #   ./uninstall.sh          keeps your settings, clipboard history and templates
 #   ./uninstall.sh --all    removes those too
 C="$HOME/.config/tile-home"
-pkill -u "$(id -u)" -x tile-home.bin && sleep 3
+pkill -u "$(id -u)" -f "^$HOME/.local/share/tile-home/tile-home.bin" && sleep 3
 # Give the Super key and the pointer back, in case Tile Home did not get to it
 if [ -d "$HOME/.local/share/tile-home" ]; then
 	/usr/bin/python3 "$HOME/.local/share/tile-home/supers.py" 2>/dev/null || true
