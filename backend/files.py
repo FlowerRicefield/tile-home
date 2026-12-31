@@ -73,7 +73,9 @@ def places():
 
 # Tags and project live on the file itself, so they follow it when it is renamed or moved.
 # user.xdg.tags is what Dolphin and Baloo use too.
-TAGS, PROJECT = "user.xdg.tags", "user.tile-home.project"
+# Anything else is written "key: value", one to a line.
+TAGS, PROJECT, MORE = "user.xdg.tags", "user.tile-home.project", "user.tile-home.more"
+FIELDS = {"project": ("projects", PROJECT, "\n"), "tag": ("tags", TAGS, ","), "more": ("more", MORE, "\n")}
 KNOWN = os.path.join(HOME, ".config", "tile-home", "labels.json")
 
 
@@ -92,6 +94,9 @@ def labels(path):
     projects = [p.strip() for p in attr(path, PROJECT).split("\n") if p.strip()]      # one to a line
     if projects:
         res["projects"] = projects
+    more = [x.strip() for x in attr(path, MORE).split("\n") if x.strip()]
+    if more:
+        res["more"] = more
     return res
 
 
@@ -100,19 +105,25 @@ def split_list(s):
     return list(dict.fromkeys(x for x in (y.strip().lstrip("#").strip() for y in re.split("[、,，\n]", s)) if x))
 
 
+def split_more(s):
+    """The same for "key: value"; what has no key or no value is left out."""
+    pairs = ([y.strip() for y in x.replace("：", ":").split(":", 1)] for x in split_list(s))
+    return list(dict.fromkeys(": ".join(p) for p in pairs if len(p) == 2 and all(p)))
+
+
 def known():
     """Every tag and project used so far, latest first."""
     try:
         with open(KNOWN) as f:
             d = json.load(f)
-        return {"tags": d["tags"], "projects": d["projects"], "files": d.get("files", [])}
+        return {"tags": d["tags"], "projects": d["projects"], "more": d.get("more", []), "files": d.get("files", [])}
     except FileNotFoundError:
         pass
     except (ValueError, KeyError, TypeError, AttributeError):
         os.replace(KNOWN, KNOWN + ".broken")       # only the lists to choose from; the tags are on the files
     except OSError:
         pass
-    return {"tags": [], "projects": [], "files": []}
+    return {"tags": [], "projects": [], "more": [], "files": []}
 
 
 def set_attr(path, name, value):
@@ -132,8 +143,8 @@ def inside(folder):
                 yield p
 
 
-def label(paths, add, remove, project, deep=False):
-    """project None: leave as it is. deep: what is in the folders too."""
+def label(paths, add, remove, project, deep=False, more=(), less=()):
+    """project None: leave as it is. deep: what is in the folders too. more, less: "key: value" to add and remove."""
     every = list(dict.fromkeys([*paths, *(q for p in paths if deep and os.path.isdir(p) and not os.path.islink(p) for q in inside(p))]))
     projects = None if project is None else split_list(project)
     done, error = [], None
@@ -143,19 +154,23 @@ def label(paths, add, remove, project, deep=False):
             set_attr(p, TAGS, ",".join(tags + [t for t in add if t not in tags]))
             if projects is not None:
                 set_attr(p, PROJECT, "\n".join(projects))
+            if more or less:
+                rest = [x for x in labels(p).get("more", []) if x not in less]
+                set_attr(p, MORE, "\n".join(rest + [x for x in more if x not in rest]))
             done.append(p)
         except OSError as e:
             error = error or e
     if not done and error:
         raise error
-    remember(done, add, projects or [])
+    remember(done, add, projects or [], list(more))
     return {"ok": True, "count": len(done), "failed": len(every) - len(done)}
 
 
-def remember(done, tags, projects):
+def remember(done, tags, projects, more=()):
     k = known()
     k["tags"] = (tags + [t for t in k["tags"] if t not in tags])[:200]
     k["projects"] = (projects + [x for x in k["projects"] if x not in projects])[:200]
+    k["more"] = ([*more] + [x for x in k["more"] if x not in more])[:200]
     # For the gallery. A file moved by another program is found again when it gets its next tag.
     mine = [p for p in done if kind_of(p) in GROUPS and os.path.isfile(p) and labels(p)]
     was = set(done)
@@ -213,11 +228,11 @@ def pocket_of(ident):
 def pocket_entry(p):
     side = lambda key: [v for k, v in p["rules"] if k == key]
     res = {"id": POCKETS + p["id"], "name": p["name"], "kind": "pocket", "size": 0, "mtime": p["made"], "rules": p["rules"], "all": p["all"]}
-    return {**res, **{k: v for k, v in (("projects", side("project")), ("tags", side("tag"))) if v}}
+    return {**res, **{k: v for k, v in ((field, side(key)) for key, (field, _, _) in FIELDS.items()) if v}}
 
 
-def pocket_save(ident, name, projects, tags, every):
-    rules = [["project", v] for v in split_list(projects)] + [["tag", v] for v in split_list(tags)]
+def pocket_save(ident, name, projects, tags, every, more=""):
+    rules = [["project", v] for v in split_list(projects)] + [["tag", v] for v in split_list(tags)] + [["more", v] for v in split_more(more)]
     if not rules:
         return {"ok": False, "error": lang.t("プロジェクトかタグを1つ以上入れてください")}
     ps = pockets()
@@ -225,7 +240,7 @@ def pocket_save(ident, name, projects, tags, every):
     new = {"id": old["id"] if old else format(time.time_ns(), "x"), "name": name.strip() or rules[0][1], "rules": rules,
            "all": bool(every), "made": old["made"] if old else int(time.time())}
     keep_json(POCKET_FILE, [new if p is old else p for p in ps] if old else ps + [new])
-    remember([], [v for k, v in rules if k == "tag"], [v for k, v in rules if k == "project"])
+    remember([], *([v for k, v in rules if k == key] for key in ("tag", "project", "more")))
     return {"ok": True, "path": POCKETS + new["id"]}
 
 
@@ -235,7 +250,7 @@ def pocket_drop(ident):
 
 
 def has(have, rule):
-    return rule[1] in have.get("projects" if rule[0] == "project" else "tags", [])
+    return rule[1] in have.get(FIELDS[rule[0]][0], [])
 
 
 def fits(have, p):
@@ -270,7 +285,7 @@ def attributes(paths, add, remove):
     for p in paths:
         try:
             have = labels(p)
-            for key, field, name, sep in (("project", "projects", PROJECT, "\n"), ("tag", "tags", TAGS, ",")):
+            for key, (field, name, sep) in FIELDS.items():
                 was = have.get(field, [])
                 now = [v for v in was if [key, v] not in remove]
                 now += [v for k, v in add if k == key and v not in now]
@@ -281,8 +296,13 @@ def attributes(paths, add, remove):
             error = error or e
     if not done and error:
         raise error
-    remember(done, [v for k, v in add if k == "tag"], [v for k, v in add if k == "project"])
+    remember(done, *([v for k, v in add if k == key] for key in ("tag", "project", "more")))
     return {"ok": True, "count": len(done), "failed": len(paths) - len(done)}
+
+
+def kept(path):
+    """For relabel()."""
+    return [path, *(attr(path, name) for name in (PROJECT, TAGS, MORE))]
 
 
 def pocket_put(ident, paths, rule=None):
@@ -291,7 +311,7 @@ def pocket_put(ident, paths, rule=None):
     todo = [x for x in paths if not fits(labels(x), p)]
     if not todo:
         return {"ok": True, "count": len(paths), "failed": 0}
-    was = [[x, attr(x, PROJECT), attr(x, TAGS)] for x in todo]
+    was = [kept(x) for x in todo]
     r = attributes(todo, p["rules"] if p["all"] else [rule if rule in p["rules"] else p["rules"][0]], [])
     return {**r, "count": len(paths) - r["failed"], "undo": was}
 
@@ -302,7 +322,7 @@ def pocket_take(ident, paths):
     failed, was = 0, []
     for x in paths:
         every = [x] + ([q for q in inside(x) if any(has(labels(q), r) for r in p["rules"])] if os.path.isdir(x) else [])
-        was += [[q, attr(q, PROJECT), attr(q, TAGS)] for q in every]
+        was += [kept(q) for q in every]
         failed += attributes(every, [], p["rules"])["failed"] > 0
     return {"ok": True, "count": len(paths) - failed, "failed": failed, "undo": was}
 
@@ -419,9 +439,7 @@ def convert(paths, to):
             dst = free_name(folder, os.path.splitext(name)[0] + "." + to)
             os.rename(tmp, dst)
             made.append(dst)
-            have = labels(p)
-            set_attr(dst, TAGS, ",".join(have.get("tags", [])))
-            set_attr(dst, PROJECT, have.get("project", ""))
+            relabel([[dst, *kept(p)[1:]]])
         except Exception:
             failed += 1
         finally:
@@ -479,11 +497,11 @@ def many(op, a):
         if op == "details":
             return details(a["paths"])
         if op == "label":
-            return label(a["paths"], a["add"], a["remove"], a["project"], a.get("deep", False))
+            return label(a["paths"], a["add"], a["remove"], a["project"], a.get("deep", False), a.get("more", []), a.get("less", []))
         if op == "known":
             return known()
         if op == "pocket-save":
-            return pocket_save(a["id"], a["name"], a["projects"], a["tags"], a["all"])
+            return pocket_save(a["id"], a["name"], a["projects"], a["tags"], a["all"], a.get("more", ""))
         if op == "pocket-drop":
             return pocket_drop(a["id"])
         if op == "put":
@@ -730,12 +748,12 @@ def restore(pairs):
 
 
 def relabel(was):
-    """Attributes as they were before something was taken out of a pocket: [[path, projects, tags]]"""
+    """Attributes as they were before something was taken out of a pocket: [[path, projects, tags, more]]"""
     done = []
-    for p, projects, tags in was:
+    for p, *values in was:
         try:
-            set_attr(p, PROJECT, projects)
-            set_attr(p, TAGS, tags)
+            for name, value in zip((PROJECT, TAGS, MORE), values):
+                set_attr(p, name, value)
             done.append(p)
         except OSError:
             pass

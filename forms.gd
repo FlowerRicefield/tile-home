@@ -153,8 +153,30 @@ static func split_tags(t: String) -> Array:
 			res.append(x)
 	return res
 
-static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
-	var had: Array = list[0].get("tags", []).filter(func(t): return list.all(func(e): return t in e.get("tags", [])))
+static func split_more(t: String) -> Array:
+	# "key: value"; one that is not comes back as it was typed, without ": ".
+	return split_tags(t).map(func(x):
+		var p: PackedStringArray = x.replace("：", ":").split(":", true, 1)
+		return p[0].strip_edges() + ": " + p[1].strip_edges() if p.size() == 2 and p[0].strip_edges() != "" and p[1].strip_edges() != "" else x.replace(": ", ":"))
+
+static func more_wrong(m, list: Array) -> bool:
+	for x in list:
+		if not ": " in x:
+			m.toast(L.t("「%s」は「取引先: A社」のような形で書いてください") % x, "note")
+			return true
+	return false
+
+static func more_button(m, p: Panel, y: float, done: Callable) -> void:
+	# Whoever does not need it only ever sees this button.
+	var w := L.wide(L.t("＋ ほかの属性"), 160, 48)
+	button(m, p, Rect2(1100 - w, y, w, 46), L.t("＋ ほかの属性"), done, "tab")
+
+static func label(m, list: Array, known: Dictionary, done: Callable, typed := {}) -> void:
+	var common := func(k): return list[0].get(k, []).filter(func(t): return list.all(func(e): return t in e.get(k, [])))
+	var had: Array = common.call("tags")
+	var had_more: Array = common.call("more")
+	var open: bool = typed.size() > 0 or known.get("more", []).size() > 0 or list.any(func(e): return e.has("more"))
+	var w := 510.0 if open else 1040.0
 	var project: String = L.t("、").join(list[0].get("projects", []))
 	var mixed: bool = list.any(func(e): return e.get("projects", []) != list[0].get("projects", []))
 	if mixed:
@@ -162,11 +184,22 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 	var folders: bool = list.any(func(e): return e.kind == "folder")
 	var h := 836.0 if folders else 760.0
 	var p := panel(m, L.t("タグとプロジェクト（%s）") % (list[0].name if list.size() == 1 else L.t("%d個") % list.size()), Vector2(1160, h))
-	p.add_child(words(m, L.t("タグ（「、」か「,」で区切る）"), Rect2(60, 108, 1000, 34), 22))
-	var tags := field(m, p, Rect2(60, 146, 1040, 76), L.t("、").join(had), L.t("例: 旅行、仕事"))
-	p.add_child(words(m, L.t("プロジェクトID"), Rect2(60, 354, 1000, 34), 22))
-	var proj := field(m, p, Rect2(60, 392, 1040, 76), project, L.t("ばらばらです（入力すると全部そろえます）") if mixed else L.t("例: P-001"))
-	var sync := used(m, p, [[known.get("tags", []), 238.0, tags], [known.get("projects", []), 484.0, proj]])
+	p.add_child(words(m, L.t("タグ（「、」か「,」で区切る）"), Rect2(60, 108, w, 34), 22))
+	var tags := field(m, p, Rect2(60, 146, w, 76), typed.get("tags", L.t("、").join(had)), L.t("例: 旅行、仕事"))
+	var at := Vector2(590, 108) if open else Vector2(60, 354)
+	p.add_child(words(m, L.t("プロジェクトID"), Rect2(at.x, at.y, w, 34), 22))
+	var proj := field(m, p, Rect2(at.x, at.y + 38, w, 76), typed.get("project", project), L.t("ばらばらです（入力すると全部そろえます）") if mixed else L.t("例: P-001"))
+	var rows := [[known.get("tags", []), 238.0, tags], [known.get("projects", []), at.y + 130, proj]]
+	var more: LineEdit
+	if open:
+		p.add_child(words(m, L.t("ほかの属性（「項目: 値」の形で書く）"), Rect2(60, 354, 1040, 34), 22))
+		more = field(m, p, Rect2(60, 392, 1040, 76), L.t("、").join(had_more), L.t("例: 取引先: A社、状態: 確認待ち"))
+		rows.append([known.get("more", []), 484.0, more])
+	else:
+		more_button(m, p, 94, func():
+			m.close_overlay()
+			label(m, list, known, done, {tags = tags.text, project = proj.text}))
+	var sync := used(m, p, rows)
 	var deep := {on = folders}
 	if folders:
 		deep.item = button(m, p, Rect2(60, 568, 1040, 64), "", func():
@@ -174,39 +207,44 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 			i_show(deep.item, deep.on), "tab")
 		i_show(deep.item, deep.on)
 	var ok := func():
+		var now_more := split_more(more.text) if open else []
+		if more_wrong(m, now_more):
+			return
 		var now := split_tags(tags.text)
 		var to = proj.text.strip_edges()
 		# Into the folders goes all that is written here, also what the folder itself has already.
 		if to == project and not (deep.on and to != ""):
 			to = null
 		m.close_overlay()
-		done.call({deep = deep.on, add = now if deep.on else now.filter(func(t): return not t in had), remove = had.filter(func(t): return not t in now), project = to})
-	for e in [tags, proj]:
+		done.call({deep = deep.on, add = now if deep.on else now.filter(func(t): return not t in had), remove = had.filter(func(t): return not t in now), project = to,
+			more = now_more if deep.on else now_more.filter(func(t): return not t in had_more), less = had_more.filter(func(t): return not t in now_more)})
+	for e in [tags, proj] + ([more] if open else []):
 		e.text_changed.connect(func(_t): for s in sync: s.call())
 		e.text_submitted.connect(func(_t): ok.call())
 	button(m, p, Rect2(60, h - 140, 500, 84), L.t("やめる"), func(): m.close_overlay())
 	button(m, p, Rect2(600, h - 140, 500, 84), L.t("決定"), ok)
-	tags.grab_focus()
-	tags.caret_column = tags.text.length()
+	var first := more if typed.size() else tags
+	first.grab_focus()
+	first.caret_column = first.text.length()
 
 static func used(m, p: Panel, rows: Array) -> Array:
 	# Those used before, to press instead of typing: [[words, y, box]]. Returns what to call when a box changes.
 	var sync := []
 	for row in rows:
-		var x := 60.0
+		var box: LineEdit = row[2]
+		var x := box.position.x
 		for t in row[0]:
 			var w := minf(Item.BOLD.get_string_size(t, 0, -1, 24).x + 48, 300)
-			if x + w > 1100:
+			if x + w > box.position.x + box.size.x:
 				break
-			var box: LineEdit = row[2]
 			var i := button(m, p, Rect2(x, row[1], w, 56), t, func():
-				var now := split_tags(box.text)
+				var now := split_more(box.text) if ": " in t else split_tags(box.text)
 				if t in now: now.erase(t)
 				else: now.append(t)
 				box.text = L.t("、").join(now)
 				for s in sync: s.call(), "tab")
 			sync.append(func():
-				i.selected = t in split_tags(box.text)
+				i.selected = t in (split_more(box.text) if ": " in t else split_tags(box.text))
 				i.queue_redraw())
 			x += w + 10
 	for s in sync: s.call()
@@ -214,15 +252,24 @@ static func used(m, p: Panel, rows: Array) -> Array:
 
 # --- a pocket: its name and what belongs in it
 
-static func pocket(m, e: Dictionary, known: Dictionary, done: Callable) -> void:
+static func pocket(m, e: Dictionary, known: Dictionary, done: Callable, typed := {}) -> void:
+	var open: bool = typed.size() > 0 or known.get("more", []).size() > 0 or e.has("more")
+	var w := 510.0 if open else 1040.0
+	var at := Vector2(590, 100) if open else Vector2(60, 304)
 	var p := panel(m, L.t("ポケットの設定") if e.size() else L.t("新しいポケット"), Vector2(1160, 960))
-	p.add_child(words(m, L.t("プロジェクト"), Rect2(60, 100, 1000, 34), 22))
-	var proj := field(m, p, Rect2(60, 138, 1040, 76), L.t("、").join(e.get("projects", [])), L.t("例: 夏の旅行"))
-	p.add_child(words(m, L.t("タグ（「、」か「,」で区切る）"), Rect2(60, 304, 1000, 34), 22))
-	var tags := field(m, p, Rect2(60, 342, 1040, 76), L.t("、").join(e.get("tags", [])), L.t("例: 旅行、仕事"))
-	var sync := used(m, p, [[known.get("projects", []), 230.0, proj], [known.get("tags", []), 434.0, tags]])
+	p.add_child(words(m, L.t("プロジェクト"), Rect2(60, 100, w, 34), 22))
+	var proj := field(m, p, Rect2(60, 138, w, 76), typed.get("projects", L.t("、").join(e.get("projects", []))), L.t("例: 夏の旅行"))
+	p.add_child(words(m, L.t("タグ（「、」か「,」で区切る）"), Rect2(at.x, at.y, w, 34), 22))
+	var tags := field(m, p, Rect2(at.x, at.y + 38, w, 76), typed.get("tags", L.t("、").join(e.get("tags", []))), L.t("例: 旅行、仕事"))
+	var rows := [[known.get("projects", []), 230.0, proj], [known.get("tags", []), at.y + 130, tags]]
+	var more: LineEdit
+	if open:
+		p.add_child(words(m, L.t("ほかの属性（「項目: 値」の形で書く）"), Rect2(60, 304, 1040, 34), 22))
+		more = field(m, p, Rect2(60, 342, 1040, 76), L.t("、").join(e.get("more", [])), L.t("例: 取引先: A社、状態: 確認待ち"))
+		rows.append([known.get("more", []), 434.0, more])
+	var sync := used(m, p, rows)
 	p.add_child(words(m, L.t("2つ以上あるとき"), Rect2(60, 508, 1000, 34), 22))
-	var how := {all = e.get("all", false)}
+	var how := {all = typed.get("all", e.get("all", false))}
 	var both := []
 	for k in [[false, L.t("どれかに合うものを集める"), 60], [true, L.t("全部に合うものだけ集める"), 590]]:
 		var i := button(m, p, Rect2(k[2], 546, 510, 64), k[1], func():
@@ -233,20 +280,28 @@ static func pocket(m, e: Dictionary, known: Dictionary, done: Callable) -> void:
 		i.selected = how.all == k[0]
 		both.append(i)
 	p.add_child(words(m, L.t("ポケットの名前"), Rect2(60, 636, 1000, 34), 22))
-	var title := field(m, p, Rect2(60, 674, 1040, 76), e.get("name", ""), L.t("空のままなら、プロジェクトやタグと同じ名前になります"))
+	var title := field(m, p, Rect2(60, 674, 1040, 76), typed.get("name", e.get("name", "")), L.t("空のままなら、プロジェクトやタグと同じ名前になります"))
+	if not open:
+		more_button(m, p, 86, func():
+			m.close_overlay()
+			pocket(m, e, known, done, {projects = proj.text, tags = tags.text, all = how.all, name = title.text}))
 	var ok := func():
-		if split_tags(proj.text).is_empty() and split_tags(tags.text).is_empty():
+		var now_more := split_more(more.text) if open else []
+		if more_wrong(m, now_more):
+			return
+		if split_tags(proj.text).is_empty() and split_tags(tags.text).is_empty() and now_more.is_empty():
 			m.toast(L.t("プロジェクトかタグを1つ以上入れてください"), "note")
 			return
 		m.close_overlay()
-		done.call({id = e.get("id", ""), name = title.text, projects = proj.text, tags = tags.text, all = how.all})
-	for b in [proj, tags, title]:
+		done.call({id = e.get("id", ""), name = title.text, projects = proj.text, tags = tags.text, more = ",".join(now_more), all = how.all})
+	for b in [proj, tags, title] + ([more] if open else []):
 		b.text_changed.connect(func(_t): for s in sync: s.call())
 		b.text_submitted.connect(func(_t): ok.call())
 	button(m, p, Rect2(60, 820, 500, 84), L.t("やめる"), func(): m.close_overlay())
 	button(m, p, Rect2(600, 820, 500, 84), L.t("決定"), ok)
-	proj.grab_focus()
-	proj.caret_column = proj.text.length()
+	var first := more if typed.size() else proj
+	first.grab_focus()
+	first.caret_column = first.text.length()
 
 static func i_show(i: Item, on: bool) -> void:
 	i.title = ("✓  " if on else "") + L.t("フォルダーの中身すべてにも付ける")
@@ -258,10 +313,10 @@ static func i_show(i: Item, on: bool) -> void:
 static func filter(m, all: Array, want: Dictionary, done: Callable) -> void:
 	# The most used come first.
 	var rows := []
-	for k in [["project", L.t("プロジェクト")], ["tag", L.t("タグ")], ["album", L.t("フォルダー")]]:
+	for k in [["project", L.t("プロジェクト")], ["tag", L.t("タグ")], ["more", L.t("ほかの属性")], ["album", L.t("フォルダー")]]:
 		var n := {}
 		for e in all:
-			for v in (e.get({tag = "tags", project = "projects"}[k[0]], []) if k[0] != "album" else [e.album]):
+			for v in (e.get({tag = "tags", project = "projects", more = "more"}[k[0]], []) if k[0] != "album" else [e.album]):
 				if v != "":
 					n[v] = n.get(v, 0) + 1
 		var names := n.keys()
@@ -321,7 +376,7 @@ static func date(t: int) -> String:
 	var d := Time.get_datetime_dict_from_unix_time(t + Time.get_time_zone_from_system().bias * 60)
 	return L.date(d, true) + "  %d:%02d" % [d.hour, d.minute]
 
-static func details(m, list: Array, d: Dictionary) -> void:
+static func details(m, list: Array, d: Dictionary, change: Callable) -> void:
 	var rows := []
 	if list.size() == 1:
 		rows.append([L.t("場所"), list[0].id.get_base_dir()])
@@ -337,13 +392,19 @@ static func details(m, list: Array, d: Dictionary) -> void:
 	if list.size() == 1:
 		rows.append([L.t("タグ"), L.t("、").join(d.get("tags", [])) if d.has("tags") else L.t("なし")])
 		rows.append([L.t("プロジェクトID"), L.t("、").join(d.projects) if d.has("projects") else L.t("なし")])
+		# Its own row for each; more than fit are in the form.
+		for t in d.get("more", []).slice(0, 5):
+			rows.append([t.get_slice(": ", 0), t.substr(t.find(": ") + 2)])
 	var h := 250.0 + rows.size() * 62
 	var p := panel(m, list[0].name if list.size() == 1 else L.t("%d個のプロパティ") % list.size(), Vector2(960, h))
 	for i in rows.size():
 		p.add_child(words(m, rows[i][0], Rect2(70, 112 + i * 62, 260, 56), 24))
 		p.add_child(words(m, rows[i][1], Rect2(330, 112 + i * 62, 570, 56), 26, true))
 	m.quiet = true
-	button(m, p, Rect2(180, h - 116, 600, 84), L.t("閉じる"), func(): m.close_overlay()).grab_focus()
+	button(m, p, Rect2(60, h - 116, 410, 84), L.t("タグなどを変える"), func():
+		m.close_overlay()
+		change.call())
+	button(m, p, Rect2(490, h - 116, 410, 84), L.t("閉じる"), func(): m.close_overlay()).grab_focus()
 
 # --- a template for the clipboard
 

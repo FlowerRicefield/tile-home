@@ -76,10 +76,11 @@ func draw_over() -> void:
 	var x := 12.0
 	var y := size.y - (40.0 if title == "" else 94.0)
 	var projects: Array = data.get("projects", [])
-	var list: Array = projects + data.get("tags", [])
+	var tags: int = projects.size() + data.get("tags", []).size()
+	var list: Array = projects + data.get("tags", []) + data.get("more", [])
 	for i in list.size():
-		# Tags carry a #, so that the two sorts differ by more than their colour.
-		var t := ellipsis(BOLD, ("" if i < projects.size() else "#") + str(list[i]), 130, 17)
+		# Tags carry a # and the rest a name, so that the sorts differ by more than their colour.
+		var t := ellipsis(BOLD, ("#" if i >= projects.size() and i < tags else "") + str(list[i]), 130, 17)
 		var w := BOLD.get_string_size(t, 0, -1, 17).x + 20
 		if x + w > size.x - 12:
 			break

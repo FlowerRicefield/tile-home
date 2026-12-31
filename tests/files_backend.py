@@ -81,6 +81,21 @@ before = F.labels(three); F.many("pocket-drop", {"id": x}); ok("pocket gone, fil
 ok("put in a pocket that is gone", not F.many("put", {"id": x, "paths": [three]})["ok"])
 os.symlink(T, T + "/dl/loop"); ok("a link in circles", see(w) is not None)
 open(F.POCKET_FILE, "w").write("[{"); ok("a broken list is set aside", F.pockets() == [] and open(F.POCKET_FILE + ".broken").read() == "[{")
+# --- attributes of any name
+lab2 = lambda p, more=(), less=(): F.many("label", {"paths": [p], "add": [], "remove": [], "project": None, "more": list(more), "less": list(less)})
+m1 = at("dl/請求 1.pdf"); m2 = at("work/請求 2.pdf"); F.set_attr(m1, F.PROJECT, "箱"); F.set_attr(m1, F.TAGS, "紙")
+lab2(m1, ["取引先: A社", "状態: 確認待ち"])
+ok("written beside project and tags", F.labels(m1) == {"projects": ["箱"], "tags": ["紙"], "more": ["取引先: A社", "状態: 確認待ち"]} and F.known()["more"][:2] == ["取引先: A社", "状態: 確認待ち"])
+lab2(m1, ["状態: 済み"], ["状態: 確認待ち"]); ok("changed", F.labels(m1)["more"] == ["取引先: A社", "状態: 済み"])
+ok("typed freely", F.split_more("取引先：A社、 状態 :済み, なし, :x, y:, 場所: http://a:80") == ["取引先: A社", "状態: 済み", "場所: http://a:80"])
+r = F.many("pocket-save", {"id": "", "name": "", "projects": "", "tags": "", "more": "取引先：A社", "all": False}); mp = r["path"]
+ok("a pocket for it", see(mp) == ["dl/請求 1.pdf"] and F.listing(mp)["pocket"]["name"] == "取引先: A社" and F.listing(mp)["pocket"]["more"] == ["取引先: A社"])
+r = F.many("put", {"id": mp, "paths": [m2]}); ok("put in", F.labels(m2) == {"more": ["取引先: A社"]} and len(see(mp)) == 2)
+F.many("relabel", {"was": r["undo"]}); ok("undone", F.labels(m2) == {} and len(see(mp)) == 1)
+r = F.many("take", {"id": mp, "paths": [m1]}); ok("taken out, the rest stays", F.labels(m1) == {"projects": ["箱"], "tags": ["紙"], "more": ["状態: 済み"]})
+F.many("relabel", {"was": r["undo"]}); lab2(m1, [], ["取引先: A社", "状態: 済み"]); ok("removed", F.labels(m1) == {"projects": ["箱"], "tags": ["紙"]})
+w1 = T + "/dl/色.png"; ff("-f", "lavfi", "-i", "color=red:s=32x32", "-frames:v", "1", w1); F.set_attr(w1, F.PROJECT, "箱"); lab2(w1, ["状態: 済み"])
+r = F.many("convert", {"paths": [w1], "to": "jpg"}); ok("a converted copy keeps them all", F.labels(r["path"]) == {"projects": ["箱"], "more": ["状態: 済み"]})
 # --- the trash can and back
 os.environ["XDG_DATA_HOME"] = T + "/.data"
 a1 = at("dl/同じ 名前%20.txt", "one"); F.set_attr(a1, F.PROJECT, "箱"); a2 = at("work/同じ 名前%20.txt", "two")

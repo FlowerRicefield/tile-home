@@ -208,10 +208,12 @@ func wanted(e: Dictionary) -> bool:
 		return false
 	if want.has("tag") and not want.tag in e.get("tags", []):
 		return false
+	if want.has("more") and not want.more in e.get("more", []):
+		return false
 	if want.has("album") and e.album != want.album:
 		return false
 	# Every word has to turn up somewhere: name, folder, project or a tag.
-	var hay := " ".join([e.name, e.album] + e.get("projects", []) + e.get("tags", [])).to_lower()
+	var hay := " ".join([e.name, e.album] + e.get("projects", []) + e.get("tags", []) + e.get("more", [])).to_lower()
 	for w in want.get("text", "").to_lower().replace("　", " ").split(" ", false):
 		if not w in hay:
 			return false
@@ -556,7 +558,7 @@ func more_menu(e: Dictionary) -> void:
 		b.append([L.t("ZIPで圧縮"), func(): m.toast(L.t("圧縮しています…"), "busy"); work(ids, "zip"), false])
 	if m.cfg.phone != "" and m.cfg.phones > 1 and list.all(func(x): return x.kind != "folder"):
 		b.append([L.t("ほかのスマホに送る"), share.bind(list, true), false])
-	b.append([L.t("プロパティ"), func(): m.api(["files", "details", JSON.stringify({paths = ids})], func(d): if d.get("ok", false) and not m.overlay: Forms.details(m, list, d)), false])
+	b.append([L.t("プロパティ"), func(): m.api(["files", "details", JSON.stringify({paths = ids})], func(d): if d.get("ok", false) and not m.overlay: Forms.details(m, list, d, tag.bind(list))), false])
 	if m.has_pad():
 		# With a mouse and keyboard: Ctrl+click or a rectangle, and Ctrl+Shift+N.
 		b.append([L.t("選択を外す") if marks.has(e.id) else L.t("選択する"), func(): mark(entries.find(e)), false])
@@ -611,7 +613,7 @@ func put(p: Dictionary, ids: Array) -> void:
 	# Any of several will do, so only the user knows which one this is.
 	var b := []
 	for r in p.rules.slice(0, 11):
-		b.append([(L.t("プロジェクト") if r[0] == "project" else L.t("タグ")) + ": " + short(r[1]), work.bind(ids, "put", {id = p.id, rule = r}), false])
+		b.append([short(r[1]) if r[0] == "more" else (L.t("プロジェクト") if r[0] == "project" else L.t("タグ")) + ": " + short(r[1]), work.bind(ids, "put", {id = p.id, rule = r}), false])
 	b.append([L.t("やめる"), see_off, false])
 	m.dialog(L.t("どれを付けますか？"), b)
 	m.overlay.set_meta("cancel", see_off)
