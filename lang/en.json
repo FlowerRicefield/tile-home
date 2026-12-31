@@ -419,5 +419,9 @@
 "ピンク": "Pink",
 "オレンジ": "Orange",
 "赤": "Red",
-"色なし（白黒）": "No colour (black and white)"
+"色なし（白黒）": "No colour (black and white)",
+"中を見る": "Preview",
+"中を見られない種類です。Enterでアプリを開きます": "No preview for this sort of file. Enter opens it",
+"ほかのスマホに送る": "Send to another phone",
+"コピーしたファイルがありません": "No copied files"
 }

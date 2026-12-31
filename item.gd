@@ -180,6 +180,8 @@ func _viewer_input(e: InputEvent) -> void:
 			MOUSE_BUTTON_RIGHT: options.emit()
 	elif e.is_action_pressed("ui_left", true):
 		moved.emit(-1)
+	elif e.is_action_pressed("ui_accept") and main.lib[main.page].peeking:
+		pressed.emit()
 	elif e.is_action_pressed("ui_right", true) or e.is_action_pressed("ui_accept"):
 		moved.emit(1)
 	elif not (e.is_action_pressed("ui_up") or e.is_action_pressed("ui_down")):

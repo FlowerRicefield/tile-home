@@ -399,7 +399,10 @@ def daemon():
         trim(c)
         index(c)
 
+    now = {"files": []}                 # on the clipboard at this moment; kept only here, also without a history
+
     def copied(data):
+        now["files"] = paths_of(data.get("text/uri-list", b""))
         with lock:
             c = db()
             if setting(c, "history") == "1":
@@ -418,6 +421,9 @@ def daemon():
                 if op == "ping":
                     con.sendall(b"ok\n")
                     return
+                if op == "files":
+                    con.sendall(json.dumps(now["files"]).encode() + b"\n")
+                    return
                 if op == "paste":            # shell.py reads this and presses Ctrl+V
                     print("paste", arg, flush=True)
                     con.sendall(b"ok\n")
@@ -429,7 +435,9 @@ def daemon():
                         if r and r["kind"] == "files" and not any(os.path.lexists(p) for p in r["text"].split("\n")):
                             index(c)
                             raise ValueError("the files are gone")
-                        board.own(read(int(arg)))
+                        data = read(int(arg))
+                        now["files"] = paths_of(data.get("text/uri-list", b""))
+                        board.own(data)
                         c.execute("update clips set used=? where id=?", (time.time(), int(arg)))
                         c.commit()
                     index(c)
@@ -462,7 +470,23 @@ def tell(line):
         return False
 
 
+def files_now():
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(3)
+        s.connect(SOCK)
+        s.sendall(b"files\n")
+        b = b""
+        while part := s.recv(1 << 16):
+            b += part
+        return {"files": [p for p in json.loads(b) if os.path.lexists(p)]}
+    except (OSError, ValueError):
+        return {"files": []}
+
+
 def command(op, a):
+    if op == "files-now":
+        return files_now()
     c = db()
     if op == "list":
         res = []

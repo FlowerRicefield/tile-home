@@ -20,7 +20,7 @@ const MARGIN := 120.0
 
 var col := {}                 # Look.colors
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", theme = "standard", accent = "blue", warn = "red", lang = "", pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", theme = "standard", accent = "blue", warn = "red", lang = "", phone = "", phones = 0, pins = []}
 var cfg_path := ""
 var first_run := false
 var polling := false
@@ -356,6 +356,7 @@ func _input(e: InputEvent) -> void:
 		match e.button_index:
 			ok: act("ui_accept")
 			no: back()
+			JOY_BUTTON_START when lib.has(page) and page != "clips": peek()
 			JOY_BUTTON_X, JOY_BUTTON_START: options()
 			JOY_BUTTON_Y: sort_files()
 			JOY_BUTTON_RIGHT_STICK: share()
@@ -372,6 +373,9 @@ func _input(e: InputEvent) -> void:
 			KEY_MENU, KEY_X: options()
 			KEY_HOME: go("home")
 			KEY_S when e.get_modifiers_mask() == 0: sort_files()
+			KEY_SPACE when page in ["files", "photos"] and can_peek(): peek()
+			KEY_V when page == "files" and e.ctrl_pressed and not overlay: lib.files.paste_outside()
+			KEY_C when page in ["files", "photos"] and e.ctrl_pressed and not overlay: lib[page].copy_current()
 			KEY_R when e.get_modifiers_mask() == 0: share()
 			KEY_PAGEUP, KEY_Q: switch_tab(-1)
 			KEY_PAGEDOWN, KEY_E: switch_tab(1)
@@ -406,6 +410,19 @@ func wheel_tiles(by: float) -> void:
 		return
 	wheel_part -= n
 	tiles[clampi(tiles.find(last_tile) + n, 0, tiles.size() - 1)].grab_focus()
+
+func can_peek() -> bool:
+	var f := get_viewport().gui_get_focus_owner()
+	return overlay.name == "Viewer" if overlay else f is Item and f.kind == "file" and not f.data.get("kind", "") in ["folder", "pocket", "new"]
+
+func peek() -> void:
+	# A look at a file without opening its app; the same key puts it back.
+	if not can_peek():
+		return
+	if overlay:
+		back()
+	else:
+		lib[page].peek()
 
 func share() -> void:
 	if lib.has(page) and (not overlay or overlay.name == "Viewer"):
@@ -2703,6 +2720,8 @@ func draw_hints() -> void:
 		h.append(["R3" if pad else "R", L.t("共有"), share])
 		if lib[page].marks.size():
 			h[1][1] = L.t("選択をやめる")
+		if can_peek() and not overlay:
+			h.append(["START" if pad else "Space", L.t("中を見る"), peek])
 	if page == "files":
 		h.append(["Y" if pad else "S", L.t("名前順にする") if lib.files.newest else L.t("新しい順にする"), sort_files])
 	if page in ["photos", "clips"]:

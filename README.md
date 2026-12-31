@@ -58,6 +58,7 @@ Start **Tile Home** from the KDE menu, or run `tile-home`. To open it at login: 
 | `Super+Tab` | Open apps |
 | `Super+E` / `Super+P` | Files / gallery |
 | `Super+V` | Clipboard |
+| `Space` on a file | Preview it |
 | `Super+S` | Quick settings |
 | `Super+W`, `Super+←` `→` | Two apps side by side |
 | `Super+Space` | Enlarge / restore |

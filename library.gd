@@ -33,7 +33,7 @@ var ticket := 0               # stale listings are dropped
 var keep := ""                # entry to focus after the next listing
 var viewer: Item
 var view_at := 0
-var view_pics: Array[TextureRect] = []
+var view_pics: Array[Control] = []
 
 func _init(main, is_photos: bool, page: Control) -> void:
 	m = main
@@ -480,6 +480,8 @@ func file_menu(e: Dictionary) -> void:
 	var b := []
 	if list.all(func(x): return x.kind != "folder"):
 		b.append([L.t("スマホに送る"), share.bind(list), false])
+		if m.cfg.phone != "" and m.cfg.phones > 1:
+			b.append([L.t("ほかのスマホに送る"), share.bind(list, true), false])
 		if one:
 			b.append([L.t("アプリで開く"), func(): m.open_file(e), false])
 	if held:
@@ -602,9 +604,21 @@ func share_current() -> void:
 	else:
 		m.toast(L.t("送るファイルを選んでください"))
 
-func share(e: Array) -> void:
+func share(e: Array, ask := false) -> void:
 	if e.any(func(x): return x.kind in ["folder", "pocket", "new"]):
 		m.toast(L.t("フォルダーは送れません。中のファイルを選んでください"))
+		return
+	if m.cfg.phone != "" and not ask:
+		# Always the same phone: one press is enough.
+		m.toast(L.t("スマホを探しています…"))
+		m.api(["phones"], func(d):
+			var list: Array = d.get("devices", [])
+			for p in list:
+				if p.id == m.cfg.phone and p.paired and p.share:
+					send(e, p)
+					return
+			if not m.overlay:
+				choose_phone(e, list))
 		return
 	m.dialog(L.t("スマホを探しています…"), [[L.t("やめる"), Callable(), false]])
 	var o = m.overlay
@@ -618,8 +632,14 @@ func choose_phone(e: Array, list: Array) -> void:
 	var b := []
 	for p in list:
 		if p.paired and p.share:
-			b.append([L.t("%s に送る") % short(p.name), send.bind(e, p), false])
+			b.append([L.t("%s に送る") % short(p.name), func():
+				m.cfg.phone = p.id
+				m.save()
+				send(e, p), false])
 	var ready := b.size()
+	if ready:
+		m.cfg.phones = ready
+		m.save()
 	for p in list:
 		if not p.paired:
 			b.append([L.t("%s を登録する") % short(p.name), pair.bind(e, p), false])
@@ -713,6 +733,30 @@ func paste() -> void:
 	m.toast(L.t("貼り付けています…"))
 	work(c.paths, c.op, {to = path})
 
+func copy_current() -> void:
+	var f = m.get_viewport().gui_get_focus_owner()
+	if f is Item and f.kind == "file" and not f.data.kind in ["pocket", "new"]:
+		take("copy", chosen(f.data))
+
+func paste_outside() -> void:
+	# Ctrl+V: files copied in any app. In a pocket they get its attribute and stay where they are.
+	if path == POCKETS:
+		return
+	var at := path
+	m.api(["clips", "files-now"], func(d):
+		var found: Array = d.get("files", [])
+		if at != path or m.overlay:
+			return
+		if clip.size() and (found.is_empty() or found == clip.paths):
+			paste()               # our own, which may also be a move
+		elif found.is_empty():
+			m.toast(L.t("コピーしたファイルがありません"))
+		elif in_pocket(path):
+			put(pocket, found)
+		else:
+			m.toast(L.t("貼り付けています…"))
+			work(found, "copy", {to = path}))
+
 func new_folder() -> void:
 	m.ask(L.t("フォルダーの名前"), L.t("新しいフォルダー"), func(t): call_files(["file", "mkdir", path, t], "mkdir", ""), true)
 
@@ -784,7 +828,70 @@ func add_pic(t: Texture2D) -> TextureRect:
 	view_pics.append(p)
 	return p
 
-func open_viewer(i: int) -> void:
+var peeking := false          # every sort of file, not just pictures
+
+func peek() -> void:
+	var f = m.get_viewport().gui_get_focus_owner()
+	var i: int = entries.find(f.data)
+	if i >= 0:
+		open_viewer(i, true)
+
+func note(t: String, big := false) -> void:
+	# Words where a picture would be: the start of a text, or that there is nothing to show.
+	for o in view_pics:
+		o.queue_free()
+	view_pics.clear()
+	var s := root.size
+	var w := minf(1200, s.x - 200)
+	var p := Panel.new()
+	p.add_theme_stylebox_override("panel", Look.flat(m.col.card, 28))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size = Vector2(w, s.y - 260) if big else Vector2(w, 160)
+	p.position = Vector2((s.x - w) / 2, 130 if big else (s.y - 160) / 2)
+	var l: Label = Forms.words(m, t, Rect2(Vector2(48, 40), p.size - Vector2(96, 80)), 24, true)
+	l.add_theme_font_override("font", Item.REG)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.clip_text = true
+	l.vertical_alignment = VERTICAL_ALIGNMENT_TOP if big else VERTICAL_ALIGNMENT_CENTER
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if big else HORIZONTAL_ALIGNMENT_CENTER
+	p.add_child(l)
+	viewer.add_child(p)
+	view_pics.append(p)
+
+func words_of(p: String) -> String:
+	# The start of a file, if it is text at all.
+	var f := FileAccess.open(p, FileAccess.READ)
+	if not f or f.get_length() == 0:
+		return ""
+	var b := f.get_buffer(mini(f.get_length(), 6000))
+	if b.has(0):
+		return ""
+	for cut in 4:                 # a character may be cut in two at the end
+		var t := b.slice(0, b.size() - cut).get_string_from_utf8()
+		if t != "" and t.to_utf8_buffer().size() == b.size() - cut and not t.contains("\ufffd"):
+			return t
+	return ""
+
+func show_other(i: int, pic: String) -> void:
+	var e: Dictionary = entries[i]
+	if pic.begins_with("3d:"):
+		var at := pic.find(".jpg:")
+		pic = pic.substr(3, at + 1)
+	var t: Texture2D = m.load_pic(pic) if pic != "" else null
+	if t:
+		for o in view_pics:
+			o.queue_free()
+		view_pics.clear()
+		var p := add_pic(t)
+		var to := fit_rect(t.get_size() * 100)
+		p.position = to.position
+		p.size = to.size
+		return
+	var w := words_of(e.id)
+	note(w if w != "" else L.t("中を見られない種類です。Enterでアプリを開きます"), w != "")
+
+func open_viewer(i: int, every := false) -> void:
+	peeking = every
 	var cell: Item = grid.get_child(i)
 	m.show_overlay("Viewer")
 	m.overlay.color = Color(0, 0, 0, 0)
@@ -795,6 +902,10 @@ func open_viewer(i: int) -> void:
 	m.overlay.add_child(viewer)
 	viewer.moved.connect(step)
 	viewer.options.connect(func(): menu(entries[view_at]))
+	viewer.pressed.connect(func():
+		var e: Dictionary = entries[view_at]
+		m.close_overlay()
+		m.open_file(e))
 	view_pics.clear()
 	m.quiet = true
 	viewer.grab_focus()
@@ -810,12 +921,15 @@ func open_viewer(i: int) -> void:
 	m.overlay.set_meta("cancel", shrink)
 	show_picture(i, 0)
 
+func shows(e: Dictionary) -> bool:
+	return e.kind == "image" or (peeking and not e.kind in ["folder", "pocket", "new"])
+
 func step(d: int) -> void:
 	if d == 0:
 		m.back()
 		return
 	var i := view_at + d
-	while i >= 0 and i < entries.size() and entries[i].kind != "image":
+	while i >= 0 and i < entries.size() and not shows(entries[i]):
 		i += d
 	if i < 0 or i >= entries.size():
 		return
@@ -830,6 +944,9 @@ func show_picture(i: int, d: int) -> void:
 	var s := Vector2i(root.get_viewport().get_window().size)
 	m.api(["scaled", s.x, s.y, e.id], func(r):
 		if not is_instance_valid(viewer) or view_at != i:
+			return
+		if e.kind != "image":
+			show_other(i, r.get("files", {}).get(e.id, ""))
 			return
 		var t: Texture2D = m.load_pic(r.get("files", {}).get(e.id, ""))
 		if not t:

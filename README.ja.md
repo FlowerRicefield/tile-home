@@ -58,6 +58,7 @@ KDEのメニューの**Tile Home**、または `tile-home` で始まります。
 | `Super+Tab` | 開いているアプリ |
 | `Super+E` / `Super+P` | ファイル / ギャラリー |
 | `Super+V` | クリップボード |
+| ファイルの上で `Space` | 中を見る |
 | `Super+S` | クイック設定 |
 | `Super+W`、`Super+←` `→` | アプリを2つ並べる |
 | `Super+Space` | 拡大 / 戻す |
