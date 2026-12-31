@@ -75,10 +75,18 @@ class Shell(dbus.service.Object):
         self.front_id = ""
         self.osk = False
         self.page = "home"
+        self.super_at = 0
         self.keys_on = None
         self.line = {"on": False, "rects": []}
 
     def push(self, cmd):
+        if cmd in ("toggle", "guide"):    # Super, home button of a pad
+            now = time.monotonic()
+            twice = now - self.super_at < 0.4
+            self.super_at = 0 if twice else now
+            if twice:
+                say('{"ev":"all"}')
+                cmd = "home"              # also when an app is only just coming back
         if cmd == "guide":
             if self.front is None and not self.away:
                 say('{"ev":"again"}')

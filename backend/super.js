@@ -3,7 +3,7 @@ function add(name, text, command) {
     registerShortcut("TileHome" + name, "Tile Home: " + text, "", () =>
         callDBus("org.tilehome.Shell", "/Shell", "org.tilehome.Shell", "Send", command));
 }
-add("Super", "ホーム / すべてのアプリ", "toggle");
+add("Super", "ホーム / 直前のアプリ（2回: すべてのアプリ）", "toggle");
 add("Tasks", "開いているアプリ", "tasks");
 add("Close", "アプリを閉じる", "closecur");
 add("Files", "ファイル", "page:files");

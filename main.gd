@@ -78,6 +78,8 @@ var stage_tween: Tween
 var stage_n := 0
 var pipe: FileAccess
 var opened := ""              # "files" or "photos" once visited: listed in Alt+Tab until left with "back"
+var last_page := ""           # the same, while it was used after any app
+var all_at := -10000          # Super pressed twice, ms
 var clicked_at := -10000      # last mouse press on Tile Home itself, ms
 var shift := false             # the last press was with Shift
 var banding := false           # files are being chosen with a rectangle
@@ -294,7 +296,9 @@ func _input(e: InputEvent) -> void:
 		if not pad_ok(e.device):
 			return
 		if e.pressed and e.button_index == JOY_BUTTON_GUIDE:
-			if active:
+			if pipe:
+				cmd("guide")         # shell.py counts the presses and knows what is in front
+			elif active:
 				home_key()
 			else:
 				api(["raise"])
@@ -534,6 +538,7 @@ func go(p: String) -> void:
 		print("PAGE ", p)
 	if p in ["files", "photos"]:
 		opened = p
+		last_page = p
 		cmd("open:" + p)
 	if p != "stage":
 		caption("")
@@ -1442,7 +1447,18 @@ func on_shell(e: Dictionary) -> void:
 	match e.ev:
 		"apps":
 			reload_apps()
+		"all":
+			# Super twice: all apps, wherever that was.
+			all_at = Time.get_ticks_msec()
+			if page == "stage":
+				leave_stage(false)
+			if page != "apps" or overlay:
+				go("apps")
 		"stage":
+			# The first of two presses may have started an app on its way back.
+			if page == "apps" and Time.get_ticks_msec() - all_at < 800:
+				return
+			last_page = ""
 			var a := app_for(e.cls)
 			if page != "stage":
 				if overlay:
@@ -1547,14 +1563,25 @@ func on_shell(e: Dictionary) -> void:
 			go("home")
 
 func home_key() -> void:
-	# Super, or the home button of a pad, while Tile Home is in front: home, and from there all apps.
+	# Super, or the home button of a pad, while Tile Home is in front: home, and from there back to
+	# what was used last. Pressed twice: all apps (shell.py).
 	if page == "stage":
 		leave_stage(false)
 	elif overlay and page == "home":
 		back()
+	elif page != "home":
+		sound("ok")
+		go("home")
 	else:
 		sound("ok")
-		go("apps" if page == "home" else "home")
+		var here := windows.map(func(w): return w.id)
+		var last := recent.filter(func(r): return r in here)
+		if last_page != "" and last_page == opened:
+			go(last_page)
+		elif last.size():
+			switch_to(last[0])
+		else:
+			go("apps")
 
 func stage_rect() -> Rect2:
 	return Rect2(GAP, GAP, size.x - 2 * GAP, size.y - GAP - BAR)
@@ -2265,6 +2292,15 @@ func show_overlay(n: String) -> void:
 	overlay.color = Color(0, 0, 0, 0.6)
 	overlay.set_anchors_preset(PRESET_FULL_RECT)
 	add_child(overlay)
+	if n == "Dialog":
+		var o := overlay
+		var fields := func(): return (o.find_children("*", "LineEdit", true, false) + o.find_children("*", "TextEdit", true, false)).map(func(f): return f.text)
+		var was := []
+		get_tree().process_frame.connect(func(): if is_instance_valid(o): was.append_array(fields.call()), CONNECT_ONE_SHOT)
+		o.gui_input.connect(func(e):
+			# A click beside it closes it, unless something typed would be lost.
+			if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and overlay == o and fields.call() == was:
+				back())
 
 func close_overlay() -> void:
 	var o := overlay
