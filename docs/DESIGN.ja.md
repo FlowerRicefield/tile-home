@@ -89,6 +89,8 @@
 
 - `bash tests/clean/run.sh`: DockerのArch Linuxで、足りないソフトの案内 → 導入 → 全画面 → 削除まで通す。最後のコミットを使う。`install.sh` の確認に漏れがあるとここで分かる（`python-cairo` がそうだった）。
 
+- READMEの画像と動画も同じコンテナで撮る（個人のアプリや名前が写らない）。`DO=tests/clean/pictures.sh`、`DO=tests/clean/video.sh` に `APPS="firefox dolphin kate gwenview konsole elisa fd plasma-workspace-wallpapers breeze-icons"` を付ける。動画の字幕は `tests/clean/video_cut.py <sandboxのフォルダー>`。
+
 ## 縦スクロール
 
 - 縦に動くページは全部 `glide.gd`（`make_scroll`）。ホイール、タッチパッド、選択の移動は目的地を変えるだけで、位置は毎コマ追いかける。1目盛りの量は `NOTCH`、追いつく速さは `PULL`。

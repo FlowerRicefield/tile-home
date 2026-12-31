@@ -5,7 +5,9 @@ KDE Plasmaを、ゲーム機のような大きいタイルのホーム画面で�
 
 [English](README.md)
 
-![ホーム](docs/home.png)
+[![Tile Homeを使っているところ](docs/tile-home.webp)](docs/tile-home.mp4)
+
+[きれいな動画で見る](docs/tile-home.mp4)（36秒、音なし）
 
 | | |
 |---|---|

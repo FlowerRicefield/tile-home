@@ -5,7 +5,9 @@ Apps open inside Tile Home and shrink back into their tile, so you never fall ou
 
 [日本語](README.ja.md)
 
-![Home](docs/home.png)
+[![Tile Home in use](docs/tile-home.webp)](docs/tile-home.mp4)
+
+[Watch it in full quality](docs/tile-home.mp4) (36 seconds, no sound)
 
 | | |
 |---|---|
