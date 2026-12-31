@@ -16,6 +16,24 @@ import time
 import urllib.parse
 from collections import deque
 
+CACHE = os.environ.get("TILE_HOME_CACHE") or os.path.expanduser("~/.cache/tile-home")
+LOG = os.path.join(CACHE, "shell.log")
+
+
+def keep_log():
+    """Nobody reads our stderr, so errors go to a file."""
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        big = os.path.exists(LOG) and os.path.getsize(LOG) > 200000
+        f = open(LOG, "w" if big else "a", buffering=1)
+        os.dup2(f.fileno(), 2)
+        faulthandler.enable()
+        print(time.strftime("== %Y-%m-%d %H:%M:%S started, pid ") + str(os.getpid()), file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
+keep_log()                # before the rest: a missing package has to show up in there
 import dbus
 import dbus.mainloop.glib
 import dbus.service
@@ -31,24 +49,9 @@ import tray
 
 NAME = "org.tilehome.Shell"
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOG = os.path.join(th.CACHE, "shell.log")
 PAUSED = os.path.join(th.CACHE, "paused")     # KWin effects to put back, also after a crash
 
 
-def keep_log():
-    """Nobody reads our stderr, so errors go to a file."""
-    try:
-        os.makedirs(th.CACHE, exist_ok=True)
-        big = os.path.exists(LOG) and os.path.getsize(LOG) > 200000
-        f = open(LOG, "w" if big else "a", buffering=1)
-        os.dup2(f.fileno(), 2)
-        faulthandler.enable()
-        print(time.strftime("== %Y-%m-%d %H:%M:%S started, pid ") + str(os.getpid()), file=sys.stderr, flush=True)
-    except OSError:
-        pass
-
-
-keep_log()
 glib = ctypes.CDLL("libglib-2.0.so.0")
 glib.g_main_loop_new.restype = ctypes.c_void_p
 glib.g_main_loop_run.argtypes = [ctypes.c_void_p]

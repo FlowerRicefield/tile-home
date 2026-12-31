@@ -17,6 +17,7 @@ have qdbus6 || want qt6-tools
 [ -x /usr/bin/python3 ] || want python
 /usr/bin/python3 -c "import dbus" 2>/dev/null || want python-dbus
 /usr/bin/python3 -c "import gi; gi.require_version('GdkPixbuf', '2.0')" 2>/dev/null || want "python-gobject gdk-pixbuf2"
+/usr/bin/python3 -c "import cairo" 2>/dev/null || want python-cairo
 [ -x /usr/lib/qt6/bin/qml ] || [ -x /usr/lib64/qt6/bin/qml ] || have qml6 || want qt6-declarative
 ls -d /usr/lib*/qt6/qml/org/kde/layershell >/dev/null 2>&1 || want layer-shell-qt
 ls -d /usr/lib*/qt6/qml/org/kde/plasma/workspace/dbus >/dev/null 2>&1 || want plasma-workspace

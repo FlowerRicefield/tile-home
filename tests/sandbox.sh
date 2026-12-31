@@ -22,6 +22,7 @@ export WAYLAND_DISPLAY=wayland-sandbox; unset DISPLAY
 v(){ /usr/bin/python3 $R/tests/vinput.py "$@"; }
 s(){ v shot:$T/$1.png; }
 type prepare >/dev/null 2>&1; [ -f "${INNER%.sh}.prepare.sh" ] && . "${INNER%.sh}.prepare.sh"
+[ -n "$WELCOME" ] || { mkdir -p $H/.config/tile-home; [ -f $H/.config/tile-home/config.json ] || echo "{}" > $H/.config/tile-home/config.json; }   # not the first start
 TILE_HOME_LOG=1 ${GODOT:-$HOME/.local/bin/godot} --path . --rendering-driver opengl3 > $T/app.log 2>&1 & G=$!
 sleep 9
 . $INNER
