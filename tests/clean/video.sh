@@ -5,7 +5,7 @@ sup(){ v key+125 key+$1 key-$1 key-125 wait:${2:-1.5}; }
 say(){ echo "$(date +%s.%N) $*" >> $T/marks; }
 kate "$H/Downloads/Plan for the week.md" >/dev/null 2>&1 & sleep 7; gwenview "$H/Pictures/$(ls $H/Pictures | sed -n 3p)" >/dev/null 2>&1 & sleep 7
 sup 18 6; k 1 1.5                                   # the thumbnails are made; home, with the last app's tile chosen
-k 103 .6; for i in 1 2 3 4 5 6 7 8; do k 105 .25; done; v move:1915,700 wait:1
+v move:290,480 wait:.3 move:300,490 wait:.6 move:1915,700 wait:1.2
 say start; /usr/bin/python3 tests/film.py $T/film.mkv > $T/film.txt 2>&1 & F=$!; sleep 1.5
 say tiles;  for i in 1 2 3; do k 106 .36; done; for i in 1 2; do k 105 .36; done; sleep .6
 say open;   k 28 2.2
