@@ -20,6 +20,8 @@ Window {
     readonly property color ink: dark ? "#f4f4f6" : "#2c2c30"
     readonly property color sub: dark ? "#a9a9b2" : "#74747c"
     readonly property color accent: dark ? "#4f9dff" : "#2f6bff"
+    readonly property color letter: dark ? "#ffffff" : "#ffffff"     // written on the accent
+    readonly property color rail: dark ? "#5b5b64" : "#cfcfd6"
     readonly property var art: ({
         web: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/>',
         find: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
@@ -118,7 +120,7 @@ Window {
         radius: 36 * win.k
         color: win.bg
         border.width: 1
-        border.color: win.dark ? "#5b5b64" : "#cfcfd6"
+        border.color: win.rail
         opacity: win.open ? 1 : 0
         scale: win.open ? 1 : 0.95
         transformOrigin: Item.Top
@@ -198,7 +200,7 @@ Window {
                         asynchronous: true
                         sourceSize: Qt.size(96, 96)
                         fillMode: Image.PreserveAspectFit
-                        source: row.modelData.pic ? "file://" + row.modelData.pic.split("/").map(encodeURIComponent).join("/") : win.line(row.modelData.icon, row.on ? "#ffffff" : win.ink)
+                        source: row.modelData.pic ? "file://" + row.modelData.pic.split("/").map(encodeURIComponent).join("/") : win.line(row.modelData.icon, row.on ? win.letter : win.ink)
                     }
                     Text {
                         id: name
@@ -209,7 +211,7 @@ Window {
                         text: row.modelData.title
                         textFormat: Text.PlainText
                         elide: row.modelData.what === "file" ? Text.ElideMiddle : Text.ElideRight
-                        color: row.on ? "#ffffff" : win.ink
+                        color: row.on ? win.letter : win.ink
                         font.family: "LINE Seed JP"
                         font.bold: true
                         font.pixelSize: 25 * win.k
@@ -224,7 +226,7 @@ Window {
                         text: row.modelData.sub
                         textFormat: Text.PlainText
                         elide: Text.ElideLeft
-                        color: row.on ? "#ffffff" : win.sub
+                        color: row.on ? win.letter : win.sub
                         font.family: "LINE Seed JP"
                         font.pixelSize: 20 * win.k
                     }

@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Window
 import org.kde.kwin as KWin
@@ -6,6 +7,17 @@ import org.kde.kirigami as Kirigami
 // Alt+Tab in the Tile Home look: big live previews in one row.
 KWin.TabBoxSwitcher {
     id: tabBox
+
+    // KWin loads this one by itself, so the colours come from a file that shell.py writes.
+    Settings {
+        id: look
+        location: StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/tile-home/look.ini"
+        property string bg: "#26262a"
+        property string card: "#3a3a40"
+        property string ink: "#f4f4f6"
+        property string sub: "#a9a9b2"
+        property string accent: "#4f9dff"
+    }
 
     Window {
         id: win
@@ -23,13 +35,13 @@ KWin.TabBoxSwitcher {
         Rectangle {
             anchors.fill: parent
             radius: 36 * win.k
-            color: "#f226262a"
+            color: "#f2" + look.bg.slice(1)
         }
         Text {
             anchors.centerIn: parent
             visible: list.count === 0
             text: win.ja ? "開いているアプリはありません" : "No open apps"
-            color: "#f4f4f6"
+            color: look.ink
             font.family: "LINE Seed JP"
             font.pixelSize: 28 * win.k
         }
@@ -39,7 +51,7 @@ KWin.TabBoxSwitcher {
             anchors.bottomMargin: 26 * win.k
             visible: list.count > 0
             text: win.ja ? "Q  アプリを終了" : "Q  Close app"
-            color: "#a9a9b2"
+            color: look.sub
             font.family: "LINE Seed JP"
             font.pixelSize: 20 * win.k
         }
@@ -82,7 +94,7 @@ KWin.TabBoxSwitcher {
                     width: parent.width - 28 * win.k
                     height: 224 * win.k
                     radius: 24 * win.k
-                    color: "#3a3a40"
+                    color: look.card
                     KWin.WindowThumbnail {
                         anchors.fill: parent
                         anchors.margins: 16 * win.k
@@ -103,7 +115,7 @@ KWin.TabBoxSwitcher {
                     radius: 32 * win.k
                     color: "transparent"
                     border.width: 6 * win.k
-                    border.color: "#4f9dff"
+                    border.color: look.accent
                     visible: tile.on
                 }
                 Kirigami.Icon {
@@ -123,7 +135,7 @@ KWin.TabBoxSwitcher {
                     text: tile.isHome ? (tile.page.replace(/^\w+:/, "") || (win.ja ? "ホーム" : "Home")) : tile.model.caption
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    color: tile.on ? "#ffffff" : "#a9a9b2"
+                    color: tile.on ? look.ink : look.sub
                     font.family: "LINE Seed JP"
                     font.bold: tile.on
                     font.pixelSize: 24 * win.k

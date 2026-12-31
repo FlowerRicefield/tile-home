@@ -44,6 +44,7 @@ import notes
 import find
 import health
 import lang
+import look
 import pad
 import supers
 import ring
@@ -101,6 +102,9 @@ class Shell(dbus.service.Object):
             return
         if cmd == "pong":
             self.asked_ui = 0
+            return
+        if cmd == "look":
+            repaint()
             return
         if cmd == "health":
             threading.Thread(target=lambda: say(json.dumps({"ev": "health", **keeper.report()}, ensure_ascii=False)), daemon=True).start()
@@ -379,6 +383,7 @@ class Shell(dbus.service.Object):
         def work():
             try:
                 q = th.quick(bool(full))
+                q["dark"] = dark()
                 q["dnd"] = center.dnd
                 q["notes"] = [{k: n[k] for k in ("id", "app", "title", "body", "pic")} for n in center.past[:3]]
                 s = json.dumps(q, ensure_ascii=False)
@@ -583,7 +588,7 @@ def fresh(path):
     file added or changed in a folder it has already read would fail to load or stay old.
     """
     with open(path, encoding="utf-8") as f:
-        data = lang.render(f.read()).encode()
+        data = look.paint(lang.render(f.read())).encode()
     folder = os.path.join(th.CACHE, "qml", hashlib.md5(data).hexdigest())
     copy = os.path.join(folder, os.path.basename(path))
     if not os.path.exists(copy):
@@ -862,6 +867,7 @@ with open(PAUSED, "w") as f:
 for n in paused:
     effect("unloadEffect", n)
 effect("loadEffect", "tile_home_motion")
+look.tell_tabbox(th.CACHE)
 shell.stage = last_stage()
 load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
@@ -881,6 +887,17 @@ if not os.environ.get("TILE_HOME_FILES") or os.environ.get("TILE_HOME_WATCH"):
 def unwell_since(at, what):
     # They ask again within moments of every answer, and beat() answers every ten seconds.
     return what is not None or time.monotonic() - at < 25
+
+
+def repaint():
+    """Other colours were chosen. The panels carry theirs in the file, so they are loaded anew."""
+    look.tell_tabbox(th.CACHE)
+    load("tile-home-quick", "quick.qml")
+    load("tile-home-tray", "tray.qml")
+    load("tile-home-osd", "osd.qml")
+    if shell.osk:
+        load("tile-home-osk", "osk.qml")
+    finder_start()
 
 
 def mend_super():

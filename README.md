@@ -25,6 +25,7 @@ Apps open inside Tile Home and shrink back into their tile, so you never fall ou
 - Its own volume display, notifications, quick settings, system tray and settings pages
 - Gamepad: pointer mode, on-screen keyboard, vibration
 - Sends files to a phone through KDE Connect
+- Light and dark, a soft (neumorphic) theme, and a choice of colours, including none at all
 - English and Japanese
 
 ## What you need

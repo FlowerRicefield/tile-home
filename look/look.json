@@ -1,0 +1,140 @@
+{
+ "themes": {
+  "standard": {
+   "name": "標準",
+   "soft": false,
+   "light": {
+    "bg": "#ebebee",
+    "card": "#ffffff",
+    "text": "#2c2c30",
+    "sub": "#74747c",
+    "line": "#cfcfd6"
+   },
+   "dark": {
+    "bg": "#26262a",
+    "card": "#3a3a40",
+    "text": "#f4f4f6",
+    "sub": "#a9a9b2",
+    "line": "#5b5b64"
+   }
+  },
+  "soft": {
+   "name": "やわらかい（ニューモフィズム）",
+   "soft": true,
+   "light": {
+    "bg": "#e4e8f0",
+    "card": "#e9edf4",
+    "text": "#2b2f3a",
+    "sub": "#596070",
+    "line": "#c0c8d7",
+    "high": "#ffffff",
+    "low": "#aab4c8"
+   },
+   "dark": {
+    "bg": "#2a2c33",
+    "card": "#30333b",
+    "text": "#f2f4f8",
+    "sub": "#aab0be",
+    "line": "#50555f",
+    "high": "#41454f",
+    "low": "#141519"
+   }
+  }
+ },
+ "accents": {
+  "blue": {
+   "name": "青",
+   "light": [
+    "#2f6bff",
+    "#ffffff"
+   ],
+   "dark": [
+    "#4f9dff",
+    "#ffffff"
+   ]
+  },
+  "teal": {
+   "name": "青緑",
+   "light": [
+    "#00727f",
+    "#ffffff"
+   ],
+   "dark": [
+    "#43c7d6",
+    "#1c1c20"
+   ]
+  },
+  "green": {
+   "name": "緑",
+   "light": [
+    "#237a3b",
+    "#ffffff"
+   ],
+   "dark": [
+    "#5fcf80",
+    "#1c1c20"
+   ]
+  },
+  "purple": {
+   "name": "紫",
+   "light": [
+    "#7046d6",
+    "#ffffff"
+   ],
+   "dark": [
+    "#b79bff",
+    "#1c1c20"
+   ]
+  },
+  "pink": {
+   "name": "ピンク",
+   "light": [
+    "#bd2a6e",
+    "#ffffff"
+   ],
+   "dark": [
+    "#ff8dbb",
+    "#1c1c20"
+   ]
+  },
+  "orange": {
+   "name": "オレンジ",
+   "light": [
+    "#a84a00",
+    "#ffffff"
+   ],
+   "dark": [
+    "#ffa457",
+    "#1c1c20"
+   ]
+  },
+  "none": {
+   "name": "色なし（白黒）",
+   "light": [
+    "#3a3a42",
+    "#ffffff"
+   ],
+   "dark": [
+    "#e6e6ec",
+    "#1c1c20"
+   ]
+  }
+ },
+ "warns": {
+  "red": {
+   "name": "赤",
+   "light": "#c4202e",
+   "dark": "#ff6b74"
+  },
+  "orange": {
+   "name": "オレンジ",
+   "light": "#a84a00",
+   "dark": "#ffa457"
+  },
+  "none": {
+   "name": "色なし（白黒）",
+   "light": "#2c2c30",
+   "dark": "#f4f4f6"
+  }
+ }
+}

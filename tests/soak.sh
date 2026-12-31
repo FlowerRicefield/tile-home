@@ -10,7 +10,7 @@ while [ $(( ($(date +%s) - B) / 60 )) -lt ${MINUTES:-180} ]; do
 	kwrite >/dev/null 2>&1 & A=$!; sleep 3; kcalc >/dev/null 2>&1 & C=$!; sleep 3
 	sup 17 1.2; v move:1100,200 click wait:1.5; sup 57; sup 57; sup; sup; sup 33 .6; v key+46 key-46 key+30 key-30 wait:.6 key+1 key-1 wait:.4
 	sup 18 1.5; v key+16 key-16 wait:1 key+18 key-18 wait:1 key+106 key-106 key+108 key-108 wait:.4; sup 25 1.5; sup 47 1.2; sup 31 1; v key+1 key-1 wait:.4; sup 23 1; v key+108 key-108 key+108 key-108 wait:.6
-	busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications Notify susssasa\{sv\}i test 0 "" "Round $n" body 0 0 2000 >/dev/null 2>&1
+	busctl --user call org.tilehome.Shell /NotificationWatcher org.kde.NotificationWatcher Notify ususssasa\{sv\}i $n test 0 "" "Round $n" body 0 0 2000 >/dev/null 2>&1
 	v key+56 key+15 key-15 wait:.4 key-56 wait:.8; sup "" 1; kill $A $C 2>/dev/null; wait $A $C 2>/dev/null; sleep 1
 	[ $(date +%s) -lt $next ] || { note; next=$((next + 300)); }
 	[ -n "$(pgrep -f "^$T/app/tile-home.bin")" ] || { echo "THE WINDOW IS GONE in round $n"; break; }

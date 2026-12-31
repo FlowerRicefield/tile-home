@@ -20,6 +20,7 @@ var tint := Color.WHITE
 var control := ""             # row: "" toggle slider radio value link
 var value: Variant = ""
 var selected := false
+var swatch := []               # row: [table, id, sort] of a colour in look.json
 var danger := false
 var running := false
 var lit := false               # dock: something is switched on
@@ -70,14 +71,15 @@ func draw_over() -> void:
 		over.draw_style_box(s, Rect2(Vector2.ZERO, size))
 		var c := Vector2(size.x - 32, 32)
 		over.draw_circle(c, 19, C.accent, true, -1, true)
-		over.draw_polyline(PackedVector2Array([c + Vector2(-8, 0), c + Vector2(-2, 7), c + Vector2(9, -7)]), Color.WHITE, 4, true)
+		over.draw_polyline(PackedVector2Array([c + Vector2(-8, 0), c + Vector2(-2, 7), c + Vector2(9, -7)]), C.on, 4, true)
 	# Project first, then tags, as far as they fit. At the bottom of the picture: the top of a page is its title.
 	var x := 12.0
 	var y := size.y - (40.0 if title == "" else 94.0)
 	var projects: Array = data.get("projects", [])
 	var list: Array = projects + data.get("tags", [])
 	for i in list.size():
-		var t := ellipsis(BOLD, str(list[i]), 130, 17)
+		# Tags carry a #, so that the two sorts differ by more than their colour.
+		var t := ellipsis(BOLD, ("" if i < projects.size() else "#") + str(list[i]), 130, 17)
 		var w := BOLD.get_string_size(t, 0, -1, 17).x + 20
 		if x + w > size.x - 12:
 			break
@@ -85,7 +87,7 @@ func draw_over() -> void:
 		s.bg_color = C.accent if i < projects.size() else Color(0.12, 0.12, 0.14, 0.86)
 		s.set_corner_radius_all(14)
 		over.draw_style_box(s, Rect2(x, y, w, 28))
-		over.draw_string(BOLD, Vector2(x + 10, y + 20), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color.WHITE)
+		over.draw_string(BOLD, Vector2(x + 10, y + 20), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, C.on if i < projects.size() else Color.WHITE)
 		x += w + 6
 
 func _ready() -> void:
@@ -127,6 +129,12 @@ func set_cover(t: Texture2D) -> void:
 	m.set_shader_parameter("tex_size", t.get_size())
 	m.set_shader_parameter("radius", 28.0)
 	r.material = m
+	var shade := Control.new()        # a soft theme's shadow, below the picture
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.show_behind_parent = true
+	shade.draw.connect(func(): if main.col.soft: Look.raised(shade, main.col, Rect2(Vector2.ZERO, size), 28))
+	add_child(shade)
 	add_child(r)
 	queue_redraw()
 
@@ -253,6 +261,20 @@ func box(r: Rect2, c: Color, rad: float, border := 0.0, bc := Color.WHITE) -> vo
 		s.border_color = bc
 		s.draw_center = c.a > 0
 	draw_style_box(s, r)
+
+func plate(r: Rect2, c: Color, rad: float, depth := 1.0) -> void:
+	# Something to press. In a soft theme it stands out of the background.
+	if main.col.soft:
+		Look.raised(self, main.col, r, rad, depth)
+	box(r, c, rad)
+
+func groove(r: Rect2, c: Color, rad: float) -> void:
+	# Something to slide in: a switch that is off, the rail of a slider.
+	if not main.col.soft:
+		box(r, c, rad)
+		return
+	for s in Look.sunken(main.col, main.col.bg.lerp(c, 0.45), rad):
+		draw_style_box(s, r)
 
 # --- the frame around the selected item slides over from the previous one
 
@@ -452,7 +474,7 @@ func _draw() -> void:
 	match kind:
 		"tile":
 			if not cover:
-				box(full, C.card.lerp(tint, 0.22) if tex else C.card, 28)
+				plate(full, C.card.lerp(tint, 0.22) if tex else C.card, 28)
 				if tex:
 					fit(tex, full.grow(-size.x * 0.24))
 				elif icon != "":
@@ -467,15 +489,15 @@ func _draw() -> void:
 				text(BOLD, title, Rect2(0, -76, 640, 44), 32, C.accent)
 		"nav":
 			var r := Rect2((size.x - 104) / 2, 0, 104, 104)
-			box(r, C.card, 52)
+			plate(r, C.card, 52)
 			fit(Icons.tex(icon), r.grow(-27), C.danger if danger else C.text)
 			if badge > 0:
 				var br := Rect2(r.end.x - 36, 0, 40, 40)
 				box(br, C.accent, 20)
-				text(BOLD, str(badge), br, 22, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+				text(BOLD, str(badge), br, 22, C.on, HORIZONTAL_ALIGNMENT_CENTER)
 			text(BOLD if foc else REG, title, Rect2(-10, 118, size.x + 20, 34), 22, C.accent if foc else C.text, HORIZONTAL_ALIGNMENT_CENTER)
 		"cell":
-			box(full, C.card, 24)
+			plate(full, C.card, 24)
 			var ir := Rect2((size.x - 104) / 2, 30, 104, 104)
 			if tex:
 				fit(tex, ir)
@@ -507,7 +529,7 @@ func _draw() -> void:
 			if lit:
 				box(full, C.accent, 18)
 			elif selected or running:
-				box(full, C.card, 18)
+				plate(full, C.card, 18, 0.6)
 			if selected:
 				box(Rect2(size.x / 2 - 22, size.y - 5, 44, 5), C.accent, 2.5)
 			elif hover and not running and not lit:
@@ -516,7 +538,7 @@ func _draw() -> void:
 			if tex:
 				fit(tex, ir)
 			elif icon != "":
-				fit(Icons.tex(icon), ir.grow(-3), Color.WHITE if lit else C.text)
+				fit(Icons.tex(icon), ir.grow(-3), C.on if lit else C.text)
 			else:
 				box(ir, C.line, 10)
 				text(BOLD, sub.left(1), ir, 24, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
@@ -527,7 +549,7 @@ func _draw() -> void:
 				draw_line(x + Vector2(-7, -7), x + Vector2(7, 7), C.sub, 3, true)
 				draw_line(x + Vector2(7, -7), x + Vector2(-7, 7), C.sub, 3, true)
 		"file":
-			box(full, C.card, 24)
+			plate(full, C.card, 24)
 			var area := Rect2(0, 0, size.x, size.y - (0 if title == "" else 60))
 			if not thumb:
 				if data.get("what", "") in ["text", "other"]:
@@ -553,7 +575,7 @@ func _draw() -> void:
 			draw_line(q + Vector2(10, -10), q + Vector2(-10, 10), Color.WHITE, 4, true)
 			text(REG, title, Rect2(200, size.y - 78, size.x - 400, 50), 24, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
 		"task":
-			box(full, C.card, 28)
+			plate(full, C.card, 28)
 			var ir := Rect2(32, (size.y - 112) / 2, 112, 112)
 			if tex:
 				fit(tex, ir)
@@ -575,16 +597,16 @@ func _draw() -> void:
 			if selected:
 				box(full, C.accent, size.y / 2)
 			if icon != "":
-				box(full, C.accent if selected else C.card, size.y / 2)
-				fit(Icons.tex(icon), Rect2(24, size.y / 2 - 15, 30, 30), Color.WHITE if selected else C.text)
-				text(BOLD, title, Rect2(62, 0, size.x - 70, size.y), 24, Color.WHITE if selected else C.text)
+				plate(full, C.accent if selected else C.card, size.y / 2, 0.7)
+				fit(Icons.tex(icon), Rect2(24, size.y / 2 - 15, 30, 30), C.on if selected else C.text)
+				text(BOLD, title, Rect2(62, 0, size.x - 70, size.y), 24, C.on if selected else C.text)
 			else:
-				text(BOLD, title, full, 24, Color.WHITE if selected else C.sub, HORIZONTAL_ALIGNMENT_CENTER)
+				text(BOLD, title, full, 24, C.on if selected else C.sub, HORIZONTAL_ALIGNMENT_CENTER)
 		"button":
-			box(full, C.card, 20)
+			plate(full, C.card, 20)
 			text(BOLD, title, full, 28, C.danger if danger else C.text, HORIZONTAL_ALIGNMENT_CENTER)
 		"row":
-			box(full, C.card, 20)
+			plate(full, C.card, 20)
 			var tw := size.x - 72
 			if control in ["toggle", "radio", "link"]:
 				tw -= 130
@@ -601,9 +623,15 @@ func _draw() -> void:
 				"toggle":
 					var on: bool = value == true
 					var s := Rect2(size.x - 124, size.y / 2 - 24, 88, 48)
-					box(s, C.accent if on else C.line, 24)
+					if on: box(s, C.accent, 24)
+					else: groove(s, C.line, 24)
 					draw_circle(Vector2(s.end.x - 24 if on else s.position.x + 24, size.y / 2), 18, Color.WHITE, true, -1, true)
 				"radio":
+					if swatch.size():
+						var e = swatch[0][swatch[1]]["dark" if C.dark else "light"]
+						var at := Vector2(size.x - 130, size.y / 2)
+						draw_circle(at, 21, C.line, true, -1, true)
+						draw_circle(at, 18, Color(e[0] if e is Array else e), true, -1, true)
 					if selected:
 						draw_polyline(PackedVector2Array([Vector2(size.x - 80, size.y / 2), Vector2(size.x - 66, size.y / 2 + 14), Vector2(size.x - 40, size.y / 2 - 14)]), C.accent, 6, true)
 				"choice":
@@ -615,7 +643,7 @@ func _draw() -> void:
 					text(REG, str(value), Rect2(380, 0, size.x - 416, size.y), 26, C.sub, HORIZONTAL_ALIGNMENT_RIGHT)
 				"slider":
 					var b := _bar()
-					box(b, C.line, 5)
+					groove(b.grow(3) if C.soft else b, C.line, 8 if C.soft else 5)
 					var x := b.size.x * int(value) / 100.0
 					if x >= 8:
 						box(Rect2(b.position, Vector2(x, 10)), C.accent, 5)

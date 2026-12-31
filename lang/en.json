@@ -407,5 +407,17 @@
 "全部を起動し直す": "Restart all parts",
 "開いているアプリはそのままです": "Open apps stay as they are",
 "起動し直しました": "Restarted",
-"Superキー": "Super key"
+"Superキー": "Super key",
+"テーマ": "Theme",
+"目立たせる色": "Accent colour",
+"注意の色": "Warning colour",
+"やわらかい（ニューモフィズム）": "Soft (neumorphism)",
+"青": "Blue",
+"青緑": "Teal",
+"緑": "Green",
+"紫": "Purple",
+"ピンク": "Pink",
+"オレンジ": "Orange",
+"赤": "Red",
+"色なし（白黒）": "No colour (black and white)"
 }

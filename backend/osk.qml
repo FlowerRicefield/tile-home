@@ -9,6 +9,13 @@ Item {
     id: root
     readonly property rect area: KWin.Workspace.activeScreen.geometry
     readonly property real k: Math.min(area.width / 1920, area.height / 1080)
+    readonly property bool dark: true
+    readonly property color bg: dark ? "#fa26262a" : "#fa26262a"
+    readonly property color card: dark ? "#3a3a40" : "#3a3a40"
+    readonly property color ink: dark ? "#f4f4f6" : "#f4f4f6"
+    readonly property color rail: dark ? "#5b5b64" : "#5b5b64"
+    readonly property color accent: dark ? "#4f9dff" : "#4f9dff"
+    readonly property color letter: dark ? "#ffffff" : "#ffffff"
     property bool shift: false
     property bool ctrl: false
     property bool raised: false
@@ -51,9 +58,9 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 radius: 32 * root.k
-                color: "#fa26262a"
+                color: root.bg
                 border.width: 1
-                border.color: "#5b5b64"
+                border.color: root.rail
                 Column {
                     anchors.centerIn: parent
                     spacing: 8 * root.k
@@ -75,14 +82,14 @@ Item {
                                     width: line.unit * modelData[3]
                                     height: 78 * root.k
                                     radius: 16 * root.k
-                                    color: hit.pressed || lit ? "#4f9dff" : hit.containsMouse ? "#5b5b64" : "#3a3a40"
+                                    color: hit.pressed || lit ? root.accent : hit.containsMouse ? root.rail : root.card
                                     scale: hit.pressed ? 0.93 : 1
                                     Behavior on scale { NumberAnimation { duration: 60 } }
                                     Text {
                                         anchors.centerIn: parent
                                         text: (cap.code === "side" ? root.raised : root.shift) && cap.modelData[1] !== "" ? cap.modelData[1] : cap.modelData[0]
                                         textFormat: Text.PlainText
-                                        color: "#f4f4f6"
+                                        color: hit.pressed || cap.lit ? root.letter : root.ink
                                         font { family: "LINE Seed JP"; bold: true; pixelSize: (text.length > 1 ? 21 : 29) * root.k }
                                     }
                                     MouseArea {

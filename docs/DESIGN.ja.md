@@ -88,6 +88,14 @@
 - GLibに渡した関数は、実行が終わるまで必ず持っておく（`held`）。先に捨てると `shell.py` ごと落ちる。
 - 確認: `LIMIT=450 bash tests/sandbox.sh tests/health.sh`、`tests/damaged.sh`、長時間は `MINUTES=180 LIMIT=11400 bash tests/sandbox.sh tests/soak.sh`。
 
+## 色とテーマ
+
+- 色は全部 `look/look.json` にある。テーマ（面と文字の色）、目立たせる色、注意の色の3つを別々に選べる。
+- 画面（Godot）は `look.gd`、KWinが読むQMLは `backend/look.py` の `paint` が読み込む前に差し替える。QMLには `property color 名前: dark ? "#…" : "#…"` の形で書く。そこにある値は標準の見た目。Alt+TabはKWinが直接読むので、`~/.cache/tile-home/look.ini` を通す。
+- ニューモフィズム（`soft`）は、押せるものを浮かせ（`Item.plate`）、切ったスイッチと目盛りをくぼませる（`Item.groove`）。選択中は影だけで示さず、必ず枠を付ける。
+- 色だけで意味を伝えない。選択は枠とチェック、タグは `#`、削除は文字でもわかるようにする。
+- 色を足したら `python3 tests/look.py`（文字は4.5、形は3以上のコントラスト）。画像は `THEME=soft ACCENT=pink DARK=false bash tests/sandbox.sh tests/look.sh`。標準の青に白い文字の組み合わせなどは前からの見た目を残し、「known」と出る。
+
 ## ポケット
 
 - `backend/files.py` の `pockets` から `pocket_take` まで。ポケットは名前と条件だけで、`~/.config/tile-home/pockets.json` にある。中身はどこにも保存しない。

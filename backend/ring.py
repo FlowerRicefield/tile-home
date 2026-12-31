@@ -9,6 +9,8 @@ import dbus
 import dbus.lowlevel
 import dbus.mainloop
 
+import look
+
 NAME = "TileHomeRing"
 HOME = os.path.expanduser("~")
 FOLDER = os.path.join(os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share", "icons", NAME)
@@ -23,7 +25,8 @@ def draw(kind, size):
     s = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
     c = cairo.Context(s)
     c.scale(px / 36, px / 36)
-    blue = (.18, .5, 1)
+    accent = look.colors("dark")["accent"]
+    blue = (.18, .5, 1) if accent == "#4f9dff" else tuple(int(accent[i:i + 2], 16) / 255 for i in (1, 3, 5))
     c.arc(18, 18, 13, 0, 2 * math.pi)
     c.set_source_rgba(*blue, .85 if kind == "hand" else .16)
     c.fill_preserve()

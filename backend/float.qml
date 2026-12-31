@@ -9,6 +9,11 @@ Item {
     id: root
     readonly property rect area: KWin.Workspace.activeScreen.geometry
     readonly property real k: Math.min(area.width / 1920, area.height / 1080)
+    readonly property bool dark: true     // over whatever app: always the dark side of the theme
+    readonly property color bg: dark ? "#f226262a" : "#f226262a"
+    readonly property color rail: dark ? "#5b5b64" : "#5b5b64"
+    readonly property color accent: dark ? "#4f9dff" : "#4f9dff"
+    readonly property color letter: dark ? "#ffffff" : "#ffffff"
     property bool shown: false
     property rect at: area           // the app the buttons belong to
     property bool big: false         // it covers the whole screen
@@ -74,8 +79,8 @@ Item {
             anchors.fill: parent
             anchors.margins: 12 * root.k
             radius: height / 2
-            color: "#f226262a"
-            border.color: "#5b5b64"
+            color: root.bg
+            border.color: root.rail
             border.width: 1
             opacity: root.shown && win.ready ? 1 : 0
             scale: root.shown && win.ready ? 1 : 0.8
@@ -94,8 +99,10 @@ Item {
                         width: 68 * root.k
                         height: 52 * root.k
                         radius: height / 2
-                        color: !mouse.containsMouse ? "transparent" : modelData === "closecur" ? "#d9303e" : "#4f9dff"
+                        color: !mouse.containsMouse ? "transparent" : modelData === "closecur" ? "#d9303e" : root.accent
                         Canvas {
+                            readonly property bool lit: mouse.containsMouse
+                            onLitChanged: requestPaint()
                             anchors.centerIn: parent
                             width: 24 * root.k
                             height: width
@@ -103,7 +110,7 @@ Item {
                                 const c = getContext("2d"), s = width / 24;
                                 c.reset();
                                 c.scale(s, s);
-                                c.strokeStyle = "#ffffff";
+                                c.strokeStyle = mouse.containsMouse && button.modelData !== "closecur" ? root.letter : "#ffffff";
                                 c.lineWidth = 2.4;
                                 c.lineCap = "round";
                                 c.lineJoin = "round";

@@ -8,8 +8,6 @@ const ROLL_SHRINK := 0.03   # seconds to become a ball, in the step by step styl
 const ROLL_TIME := 0.06     # seconds to cross over
 const FRAMES := [["steps", "その場で縮んで、転がって、弾ける"], ["ball", "縮みながら飛んで、弾ける"], ["slide", "枠のまま滑る"]]
 const FLY := 0.32            # seconds a tile takes to become an app, and back
-const LIGHT := {bg = Color("#ebebee"), card = Color("#ffffff"), text = Color("#2c2c30"), sub = Color("#74747c"), line = Color("#cfcfd6"), accent = Color("#2f6bff"), accent2 = Color("#35c2e8"), danger = Color("#d9303e")}
-const DARK := {bg = Color("#26262a"), card = Color("#3a3a40"), text = Color("#f4f4f6"), sub = Color("#a9a9b2"), line = Color("#5b5b64"), accent = Color("#4f9dff"), accent2 = Color("#3ee0d6"), danger = Color("#ff6b74")}
 const TABS := [["すべて", []], ["ゲーム", ["Game"]], ["インターネット", ["Network"]], ["音楽・映像・画像", ["AudioVideo", "Audio", "Video", "Graphics"]], ["仕事・文書", ["Office", "Education", "TextEditor"]], ["開発", ["Development"]], ["ツール・設定", ["Utility", "System", "Settings"]]]
 const DEFAULT_PINS := ["com.valvesoftware.Steam.desktop", "steam.desktop", "com.discordapp.Discord.desktop", "discord.desktop", "org.kde.dolphin.desktop", "org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.kcalc.desktop", "org.gnome.Calculator.desktop"]
 const CATS := [["画面", "display"], ["音", "sound"], ["ネットワーク", "net"], ["Bluetooth", "bluetooth"], ["ホーム画面", "home"], ["本体の情報", "info"], ["キーボード", "keyboard"]]
@@ -20,9 +18,9 @@ const KEYS := [["Super", "ホーム（ホームではさっきのアプリに戻
 const TILE := 360.0
 const MARGIN := 120.0
 
-var col: Dictionary = LIGHT
+var col := {}                 # Look.colors
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", lang = "", pins = []}
+var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", theme = "standard", accent = "blue", warn = "red", lang = "", pins = []}
 var cfg_path := ""
 var first_run := false
 var polling := false
@@ -150,7 +148,7 @@ func _ready() -> void:
 		load_cfg()
 	L.use(cfg.lang)
 	OS.set_environment("TILE_HOME_LANG", L.now)     # for the helpers
-	col = DARK if cfg.dark else LIGHT
+	col = Look.colors(cfg)
 	# Directions from pads are generated in _process (with key repeat), so the
 	# built-in joypad bindings are removed to avoid double moves.
 	for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept", "ui_cancel", "ui_focus_next", "ui_focus_prev"]:
@@ -1175,6 +1173,7 @@ func show_cat(i: int) -> void:
 				add_row(L.t("新しい機器を登録する"), "link").pressed.connect(open_sub.bind(L.t("新しい機器を登録する"), bt_detail)))
 		4:
 			dark_row()
+			look_rows()
 			sound_row()
 			var s := add_row(L.t("右のボタンで決定する"), "toggle", cfg.swap, L.t("任天堂のコントローラーと同じ配置にします"))
 			s.pressed.connect(func():
@@ -1454,9 +1453,32 @@ func dark_row() -> void:
 	r.pressed.connect(func():
 		cfg.dark = not cfg.dark
 		upd(r, cfg.dark)
-		col = DARK if cfg.dark else LIGHT
-		save()
-		redraw_all(self))
+		repaint())
+
+func repaint() -> void:
+	col = Look.colors(cfg)
+	save()
+	redraw_all(self)
+	cmd("look")                   # the panels inside KWin
+
+func look_rows() -> void:
+	# Theme and colours. Each list stays open, so that the choice can be seen at once.
+	for k in [["theme", "themes", L.t("テーマ")], ["accent", "accents", L.t("目立たせる色")], ["warn", "warns", L.t("注意の色")]]:
+		var all: Dictionary = Look.load_table()[k[1]]
+		var now: Dictionary = all.get(cfg[k[0]], all.values()[0])
+		add_row(k[2], "choice", L.t(now.name)).pressed.connect(open_sub.bind(k[2], func():
+			var made := []
+			for id in all:
+				var r := add_row(L.t(all[id].name), "radio")
+				r.selected = id == cfg[k[0]]
+				if k[1] != "themes":
+					r.swatch = [all, id, k[1]]
+				made.append(r)
+				r.pressed.connect(func():
+					cfg[k[0]] = id
+					for o in made:
+						o.selected = o == r
+					repaint())))
 
 func sound_row() -> void:
 	var r := add_row(L.t("操作音を鳴らす"), "toggle", cfg.sounds)
@@ -1470,6 +1492,8 @@ func redraw_all(n: Node) -> void:
 		n.queue_redraw()
 	if n is Label:
 		n.add_theme_color_override("font_color", col.sub)
+	if n is LineEdit:
+		Forms.style(self, n)
 	for c in n.get_children():
 		redraw_all(c)
 
@@ -2847,7 +2871,8 @@ func selftest(dir: String) -> void:
 	act("ui_accept"); print("power ", foc())
 	await shot(dir, "power")
 	back()
-	col = DARK
+	cfg.dark = true
+	col = Look.colors(cfg)
 	redraw_all(self)
 	await shot(dir, "dark")
 	get_tree().quit()

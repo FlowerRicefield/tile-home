@@ -39,6 +39,11 @@ for node in ast.parse(open("backend/health.py", encoding="utf-8").read()).body: 
             used.add(s)
             if s not in table:
                 print("backend/health.py: no English:", s); bad += 1
+for group in json.load(open("look/look.json", encoding="utf-8")).values():
+    for e in group.values():
+        used.add(e["name"])
+        if e["name"] not in table:
+            print("look.json: no English:", e["name"]); bad += 1
 marks = lambda s: re.findall(r"%[\d.]*[sdf]", s)
 for a, b in table.items():
     if marks(a) != marks(b):

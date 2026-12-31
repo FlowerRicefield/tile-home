@@ -14,6 +14,8 @@ Item {
     readonly property color sub: dark ? "#a9a9b2" : "#74747c"
     readonly property color rail: dark ? "#5b5b64" : "#cfcfd6"
     readonly property color accent: dark ? "#4f9dff" : "#2f6bff"
+    readonly property color letter: dark ? "#ffffff" : "#ffffff"     // written on the accent
+    readonly property color warn: dark ? "#ff6b74" : "#d9303e"
 
     // --- events, one per answered call
     KWin.DBusCall {
@@ -272,7 +274,7 @@ Item {
                 radius: 24 * note.k
                 color: root.bg
                 border.width: note.urgent ? 3 * note.k : hot.containsMouse ? 3 * note.k : 1
-                border.color: note.urgent ? "#ff6b74" : hot.containsMouse ? root.accent : root.rail
+                border.color: note.urgent ? root.warn : hot.containsMouse ? root.accent : root.rail
                 MouseArea {
                     id: hot
                     anchors.fill: parent
@@ -307,7 +309,7 @@ Item {
                                 required property var modelData
                                 width: Math.min(170 * note.k, word.implicitWidth + 36 * note.k); height: 42 * note.k; radius: height / 2
                                 color: press.containsMouse ? root.accent : root.rail
-                                Text { id: word; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 24 * note.k); elide: Text.ElideRight; text: modelData.label; textFormat: Text.PlainText; color: press.containsMouse ? "#ffffff" : root.ink; font { family: "LINE Seed JP"; bold: true; pixelSize: 18 * note.k } }
+                                Text { id: word; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 24 * note.k); elide: Text.ElideRight; text: modelData.label; textFormat: Text.PlainText; color: press.containsMouse ? root.letter : root.ink; font { family: "LINE Seed JP"; bold: true; pixelSize: 18 * note.k } }
                                 MouseArea { id: press; anchors.fill: parent; hoverEnabled: true; onClicked: { root.run("note:" + note.nid, modelData.key); root.leave(note.nid); } }
                             }
                         }
