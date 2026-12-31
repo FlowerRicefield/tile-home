@@ -428,5 +428,6 @@
 "ほかの属性（「項目: 値」の形で書く）": "More (written \"name: value\")",
 "例: 取引先: A社、状態: 確認待ち": "E.g. client: Acme, status: waiting",
 "「%s」は「取引先: A社」のような形で書いてください": "Write \"%s\" like this: client: Acme",
-"タグなどを変える": "Change tags"
+"タグなどを変える": "Change tags",
+"開いています": "Open now"
 }

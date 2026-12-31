@@ -588,6 +588,8 @@ func go(p: String) -> void:
 	if p != "stage":
 		stage.caption("")
 	link.cmd("where:" + p)
+	if p == "home":
+		home.show_now()
 	for k in pages:
 		pages[k].visible = k == p
 	top.queue_redraw()
@@ -760,6 +762,8 @@ func set_windows(list: Array) -> void:
 	windows = []
 	for w in list:
 		windows.append({raw = w, id = w.id, title = w.title, app = app_for(w.cls)})
+	if page == "home":
+		home.show_now()
 	home.mark_running()
 	if page == "tasks" and not overlay:
 		fill_tasks()
@@ -1202,6 +1206,8 @@ func reload_apps() -> void:
 				quiet = true
 				to.grab_focus()
 		else:
+			if page == "home":
+				home.show_now()
 			home.mark_running()
 		fill_grid()
 		if page == "apps":

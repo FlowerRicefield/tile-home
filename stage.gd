@@ -93,7 +93,7 @@ func tell(sign: String, r: Rect2, sec: float) -> void:
 	caption(" %s%.4f,%.4f,%.4f,%.4f,%d,%.3f" % [sign, r.position.x / m.size.x, r.position.y / m.size.y, r.size.x / m.size.x, r.size.y / m.size.y, int(sec * 1000), shutter() * 1000])
 
 func tile_of(a: Dictionary) -> Item:
-	for t in m.home.tiles:
+	for t in m.home.pinned():
 		if t.data.get("id", "") == a.get("id", "-"):
 			return t
 	return null
@@ -103,6 +103,10 @@ func home_rect(target: Item) -> Rect2:
 	if not target:
 		return Rect2(m.size / 2 - Vector2(180, 180), Vector2(360, 360))
 	return Rect2(clampf(m.home.row.position.x + target.position.x, m.MARGIN, m.size.x - m.MARGIN - m.home.TILE), m.home.row.position.y, m.home.TILE, m.home.TILE)
+
+func now_rect() -> Rect2:
+	# The first tile, where an app that stays open goes; the row scrolls back to it.
+	return Rect2(m.MARGIN, m.home.row.position.y, m.home.TILE, m.home.TILE)
 
 func shutter() -> float:
 	# How long the "camera" stays open, in seconds: motion blur is speed times this.
@@ -344,6 +348,8 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 	var from := Rect2(m.size / 2 - Vector2(180, 180), Vector2(360, 360))
 	if f is Item and f.kind in ["tile", "cell", "task", "file"]:
 		from = f.get_global_rect()
+	if m.page == "home" and id != "" and id == m.home.now_id and m.home.now and not (f is Item and f.kind == "tile" and f.data == a):
+		from = m.home.now.get_global_rect()      # called back with Super, whatever is selected
 	var old: Control = m.pages[m.page]
 	stage_n += 1
 	stage_id = ""
@@ -384,7 +390,7 @@ func open_stage(a: Dictionary, title: String, id := "") -> void:
 		old.modulate.a = 1)
 
 func leave_stage(returning := true) -> void:
-	# Each app on stage shrinks back into its tile.
+	# Each app on stage shrinks into the first tile; one that was closed into its own, if it has one.
 	stage_n += 1
 	want_split = false
 	var leaving := []        # [card, rect]
@@ -411,6 +417,12 @@ func leave_stage(returning := true) -> void:
 	mark.visible = false
 	var dest := m.came_from if returning and m.came_from != "" else "home"
 	m.came_from = ""
+	if returning and stage_id != "":
+		# Closed, though the list of windows may not say so yet.
+		m.recent.erase(stage_id)
+		m.windows = m.windows.filter(func(w): return w.id != stage_id)
+		m.home.mark_running()
+		stage_id = ""
 	m.pages[dest].focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	m.go(dest)
 	caption("")
@@ -419,10 +431,16 @@ func leave_stage(returning := true) -> void:
 	stage_tween = m.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	for l in leaving:
 		var c: Item = l[0]
-		var target: Item = tile_of(c.data.app) if dest == "home" else null
+		var target: Item = null
+		if dest == "home":
+			target = tile_of(c.data.app) if returning or not m.home.now else m.home.now
 		if target:
 			m.quiet = true
 			target.grab_focus()
+		if target and target == m.home.now:
+			# Its band comes once the card, which has none, has landed.
+			target.band = 0.0
+			target.create_tween().tween_property(target, "band", 1.0, 0.16).set_delay(FLY)
 		c.sub = ""
 		c.modulate.a = 1
 		var to := home_rect(target)

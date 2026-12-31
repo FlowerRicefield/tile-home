@@ -23,6 +23,11 @@ var selected := false
 var swatch := []               # row: [table, id, sort] of a colour in look.json
 var danger := false
 var running := false
+var open_now := false         # tile: the first one, with a band that says it is open
+var band := 1.0:
+	set(v):
+		band = v
+		queue_redraw()
 var lit := false               # dock: something is switched on
 var badge := 0
 var hover := false
@@ -456,7 +461,17 @@ func _draw() -> void:
 					text(BOLD, title.left(1), full, 140, C.sub, HORIZONTAL_ALIGNMENT_CENTER)
 			elif logo:
 				fit(logo, full.grow(-size.x * 0.12))
-			if running:
+			if open_now:
+				if band > 0:
+					var s := StyleBoxFlat.new()
+					s.bg_color = Color(C.accent, band)
+					s.corner_radius_bottom_left = 28
+					s.corner_radius_bottom_right = 28
+					s.corner_detail = 12
+					var r := Rect2(0, size.y - 66, size.x, 66)
+					draw_style_box(s, r)
+					text(BOLD, L.t("開いています"), r, 26, Color(C.on, band), HORIZONTAL_ALIGNMENT_CENTER)
+			elif running:
 				box(Rect2(size.x / 2 - 32, size.y + 22, 64, 8), C.accent, 4)
 			if foc:
 				text(BOLD, title, Rect2(0, -76, 640, 44), 32, C.accent)

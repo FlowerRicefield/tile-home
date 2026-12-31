@@ -144,7 +144,7 @@ func on_shell(e: Dictionary) -> void:
 			m.stage.stage_full = e.full
 			if not m.active:
 				m.idle_rate()
-			m.stage.tell("<", m.stage.home_rect(m.stage.tile_of(a)), m.stage.FLY)
+			m.stage.tell("<", m.stage.now_rect(), m.stage.FLY)
 			m.stage.fill_dock()
 			m.refresh_windows()
 		"layout":
@@ -158,7 +158,7 @@ func on_shell(e: Dictionary) -> void:
 				else:
 					m.get_tree().create_timer(0.3).timeout.connect(func():
 						if m.page == "stage" and not m.stage.dividing:
-							m.stage.tell("<", m.stage.home_rect(m.stage.tile_of(m.stage.stage_app)), m.stage.FLY))
+							m.stage.tell("<", m.stage.now_rect(), m.stage.FLY))
 			if m.page == "stage":
 				m.stage.sync_split(was)
 				m.stage.fill_dock()
