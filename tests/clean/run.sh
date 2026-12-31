@@ -14,7 +14,7 @@ cd ~/tile-home; export LANG=C.UTF-8 PATH=$PATH:$HOME/.local/bin
 echo "== first try"; ./install.sh; L=$(./install.sh | grep -o "sudo pacman.*")
 echo "== packages"; $L --noconfirm > /out/pacman.log 2>&1 || tail -5 /out/pacman.log
 echo "== again"; before=$(cd; find . -path ./tile-home -prune -o -type f -print | sort); ./install.sh > /out/install.log 2>&1 || echo "install failed"; tail -8 /out/install.log
-echo "== use"; [ ! -f /out/driver.tgz ] || SUDO_ASKPASS="$__hermes_sudo_dir/a" sudo "${__hermes_sudo_o[@]}" tar xzf /out/driver.tgz -C / --skip-old-files; SUDO_ASKPASS="$__hermes_sudo_dir/a" sudo "${__hermes_sudo_o[@]}" chmod a+rw /dev/dri/* /dev/nvidia* 2>/dev/null; sudo pacman -S --noconfirm --needed kwrite kcalc $APPS mesa ttf-dejavu >> /out/pacman.log 2>&1; export TMPDIR=/out GODOT=$(command -v godot); LIMIT=240 bash tests/sandbox.sh $DO
+echo "== use"; [ ! -f /out/driver.tgz ] || sudo tar xzf /out/driver.tgz -C / --skip-old-files; sudo chmod a+rw /dev/dri/* /dev/nvidia* 2>/dev/null; sudo pacman -S --noconfirm --needed kwrite kcalc $APPS mesa ttf-dejavu >> /out/pacman.log 2>&1; export TMPDIR=/out GODOT=$(command -v godot); LIMIT=240 bash tests/sandbox.sh $DO
 echo "== remove"; ./uninstall.sh --all; after=$(cd; find . -path ./tile-home -prune -o -type f -print | sort); echo "left in the home folder:"; diff <(echo "$before") <(echo "$after") | grep "^>"
 E
 sudo -E -u u HOME=/home/u bash /home/u/go.sh; chmod -R a+rwX /out' 2>&1
