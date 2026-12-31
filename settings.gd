@@ -9,6 +9,8 @@ const KEYS := [["Super", "ホーム（ホームではさっきのアプリにも
 	["Super + Space", "拡大 / 元に戻す"], ["Super + W", "2つ並べる / 1つに戻す"], ["Super + ← →", "その側に並べる"], ["Super + Shift + ← →", "2つの幅を変える"], ["Super + ↑", "最大化 / 元に戻す"], ["Super + ↓", "小さくする / ホーム"],
 	["Alt + W", "ホームにもどる"], ["Alt + Q", "使っているアプリを閉じる"], ["Alt + Tab", "アプリの切り替え（そのままQで閉じる）"], ["Super + L", "画面ロック"], ["Super + Shift + S", "スクリーンショット"]]
 const ROT := {none = "標準", right = "右に回転", inverted = "上下逆", left = "左に回転"}
+const NIGHT := "19:00-06:00"
+const TUNED := ["dark", "night", "theme", "accent", "blur", "sounds", "rumble", "swap"]      # OURS in backend/tune.py
 var health_cb := Callable()
 var health_n := 0
 var cats: Array[Item] = []
@@ -152,6 +154,7 @@ func show_cat(i: int) -> void:
 				add_row(L.t("新しい機器を登録する"), "link").pressed.connect(open_sub.bind(L.t("新しい機器を登録する"), bt_detail)))
 		4:
 			dark_row()
+			night_row()
 			look_rows()
 			var mb := add_row(L.t("動きのぼかし"), "slider", m.cfg.blur, L.t("アプリを開いたり戻ったりするときの残像。0%で使いません"))
 			mb.adjusted.connect(func(v):
@@ -413,6 +416,49 @@ func dark_row() -> void:
 		m.cfg.dark = not m.cfg.dark
 		upd(r, m.cfg.dark)
 		repaint())
+
+func night_row() -> void:
+	var on: bool = m.cfg.night != ""
+	var hours: PackedStringArray = (m.cfg.night if on else NIGHT).split("-")
+	var r := add_row(L.t("夜は自動で暗くする"), "toggle", on, L.t("%sから%sまで暗い画面にします") % [hours[0], hours[1]])
+	r.pressed.connect(func():
+		apply({night = "" if m.cfg.night != "" else NIGHT})
+		upd(r, m.cfg.night != ""))
+
+func is_night() -> bool:
+	var hours: PackedStringArray = m.cfg.night.split("-")
+	if hours.size() != 2:
+		return false
+	var now := Time.get_time_string_from_system().left(5)
+	return now >= hours[0] and now < hours[1] if hours[0] < hours[1] else now >= hours[0] or now < hours[1]
+
+func night_tick() -> void:
+	# Only when evening or morning comes: in between it stays as the user has it.
+	if m.cfg.night != "" and is_night() != m.cfg.night_on:
+		m.cfg.night_on = not m.cfg.night_on
+		m.cfg.dark = m.cfg.night_on
+		repaint()
+
+func apply(changes: Dictionary) -> void:
+	# From tune.py, which has checked the values, or from a row above.
+	for k in changes:
+		if k in TUNED:
+			m.cfg[k] = changes[k]
+	if changes.has("night"):
+		m.cfg.night_on = is_night()
+		if not changes.has("dark") and m.cfg.night != "":
+			m.cfg.dark = m.cfg.night_on
+	if changes.has("swap") or changes.has("rumble"):
+		m.send_pad()
+		m.hints.queue_redraw()
+	repaint()
+
+func show_again() -> void:
+	# Changed from outside while its page is open.
+	if m.page == "settings" and not m.overlay and subs.is_empty() and cat in [4, 5, 7]:
+		show_cat(cat)
+		m.quiet = true
+		cats[cat].grab_focus()
 
 func repaint() -> void:
 	m.col = Look.colors(m.cfg)

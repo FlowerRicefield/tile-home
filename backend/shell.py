@@ -51,6 +51,7 @@ import status
 import supers
 import ring
 import th
+import tune
 
 NAME = "org.tilehome.Shell"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -109,6 +110,9 @@ class Shell(dbus.service.Object):
             return
         if cmd.startswith("tell:"):        # a message while an app is in front
             shell.show(t="osd", icon="info", text=cmd[5:], value=-1, top=100, ms=3500, dark=dark())
+            return
+        if cmd.startswith("cfg:"):         # the settings, as asked for by tune.py
+            tuner.heard(cmd[4:])
             return
         if cmd.startswith("gather:"):      # look for what belongs in a pocket on other drives
             far.look(cmd[7:])
@@ -402,8 +406,26 @@ class Shell(dbus.service.Object):
             idle(lambda: ok(s))
         threading.Thread(target=work, daemon=True).start()
 
+    @dbus.service.method(NAME, in_signature="s", out_signature="s", async_callbacks=("ok", "err"))
+    def Tune(self, s, ok, err):
+        """Settings asked for in words (tune.py)."""
+        def work():
+            try:
+                r = tuner.do(json.loads(s))
+            except Exception as e:
+                traceback.print_exc()
+                r = {"ok": False, "error": repr(e)}
+            idle(lambda: ok(json.dumps(r, ensure_ascii=False)))
+        threading.Thread(target=work, daemon=True).start()
+
     @dbus.service.method(NAME, in_signature="ss", out_signature="s", async_callbacks=("ok", "err"))
     def Do(self, what, arg, ok, err):
+        if what.startswith(("note:-", "noteclose:-")):      # our own card about a changed setting
+            if what.startswith("note:") and arg == "undo":
+                n = int(what[6:])
+                threading.Thread(target=lambda: tuner.do({"do": "undo", "id": n}), daemon=True).start()
+            ok("")
+            return
         if what.startswith("note") or what == "dnd":
             center.do(str(what), str(arg))
             ok("")
@@ -920,6 +942,10 @@ def clips_answer():
 
 
 far = drives.Search(say)
+tuner = tune.Tuner(say, lambda n, title, body: idle(lambda: shell.show(t="note", id=-n, app="Tile Home", title=title, body=body, pic=os.path.join(HERE, "icon.svg"),
+                                                                       urgent=False, actions=[{"key": "undo", "label": lang.t("元に戻す")}], dark=dark())),
+                   lambda text: idle(lambda: shell.show(t="osd", icon="info", text=text, value=-1, top=100, ms=3500, dark=dark())),
+                   lambda n: idle(lambda: shell.show(t="gone", id=-n)))
 state = status.Status(say)
 state.start()
 keeper.start(int(os.environ.get("TILE_HOME_HEALTH", "20")))

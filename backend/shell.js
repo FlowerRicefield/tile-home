@@ -655,6 +655,17 @@ workspace.windowAdded.connect(added);
 workspace.windowRemoved.connect(removed);
 workspace.windowActivated.connect(activated);
 workspace.cursorPosChanged.connect(hover);
+// Another resolution, turn or size of text: every app gets its place anew. KWin moves windows itself first.
+let resized = 0;
+workspace.virtualScreenSizeChanged.connect(() => {
+    const n = ++resized;
+    for (const ms of [50, 400]) later(ms, () => {
+        if (paused || n !== resized) return;
+        for (const w of workspace.windowList()) if (isApp(w) && saved[id(w)] && !w.minimized) embed(w);
+        if (!home && cur) raiseStage();
+        layout();
+    });
+});
 for (const w of workspace.windowList()) if (isApp(w)) track(w); else if (isHome(w)) guardHome(w);
 if (homeWindow() && !comeBack()) goHome();
 pump();

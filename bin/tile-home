@@ -2,6 +2,10 @@
 # Start Tile Home, or bring it to the front if it is already running. If it crashes it is opened again,
 # with the app that was in use still in front; the apps themselves are not touched.
 D="${TILE_HOME_DIR:-$HOME/.local/share/tile-home}"
+if [ "$1" = settings ]; then
+	shift
+	exec /usr/bin/python3 "$D/tune.py" "$@"
+fi
 if [ -z "$TILE_HOME_FILES" ] && pgrep -u "$(id -u)" -f "^$D/tile-home.bin" >/dev/null; then
 	exec /usr/bin/python3 "$D/th.py" raise
 fi

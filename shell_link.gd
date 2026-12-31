@@ -221,6 +221,11 @@ func on_shell(e: Dictionary) -> void:
 			m.home_key()
 		"found":
 			m.found(e)
+		"cfg":
+			if e.set.size():
+				m.settings.apply(e.set)
+				m.settings.show_again()
+			cmd("cfg:%d:%s" % [int(e.n), JSON.stringify(m.cfg)])
 		"drive":
 			m.lib.files.on_drive(e)
 		"toast":

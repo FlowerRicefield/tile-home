@@ -10,7 +10,7 @@ const MARGIN := 120.0
 
 var col := {}                 # Look.colors
 var active := true
-var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, theme = "standard", accent = "blue", lang = "", phone = "", phones = 0, pins = []}
+var cfg := {dark = false, night = "", night_on = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, theme = "standard", accent = "blue", lang = "", phone = "", phones = 0, pins = []}
 var cfg_path := ""
 var first_run := false
 var polling := false
@@ -167,6 +167,7 @@ func _ready() -> void:
 			poll()
 		if active:
 			top.queue_redraw()          # the clock
+		settings.night_tick()
 		link.watch_shell()
 		if page == "stage" and stage.dock:
 			stage.dock.queue_redraw())

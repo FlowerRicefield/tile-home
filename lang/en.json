@@ -432,5 +432,11 @@
 "開いています": "Open now",
 "ドライブの中をさがしています…": "Looking through the drives…",
 "。このドライブではタグなどが消えます": ". Tags cannot be kept on that drive",
-"このドライブのファイルはポケットに入れられません。ホームにコピーすると入れられます": "Files on this drive cannot go into a pocket. Copy them to your home folder first"
+"このドライブのファイルはポケットに入れられません。ホームにコピーすると入れられます": "Files on this drive cannot go into a pocket. Copy them to your home folder first",
+"夜は自動で暗くする": "Dark at night",
+"%sから%sまで暗い画面にします": "The screen is dark from %s to %s",
+"暗い画面": "Dark screen",
+"オン": "On",
+"オフ": "Off",
+"設定を%d個変えました": "%d settings changed"
 }
