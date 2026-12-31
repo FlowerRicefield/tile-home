@@ -48,7 +48,7 @@ login(){ docker exec $D bash -c "E=\$(sed -n 's/^Exec=//p' /usr/share/wayland-se
 u(){ docker exec -u u -e HOME=/home/u -e LANG=C.UTF-8 $D bash -c ". /out/as_u.sh; $1"; }
 gone(){ for i in $(seq 40); do docker exec $D systemctl is-active -q login-$1 || return; sleep 1; done; echo "FAIL session $1 did not end"; }
 
-echo "=== 1. Tile Home"; login tile-home 1; sleep 30
+echo "=== 1. Tile Home"; login tile-home 1; u 'till 60 "[ \$(own org.tilehome.Shell) = yes ]"; sleep 3; is "the splash screen goes with Tile Home there" "$(n ^/usr/bin/ksplashqml)" 0; v shot:/out/1-first.png'; sleep 15
 u 'is "Tile Home instead of plasmashell" "$(shells)" "plasmashell 0 tile-home 1"
 is "it has the notifications" "$(server)" "Tile Home"; is "asks for passwords (polkit)" "$(own org.kde.polkit-kde-authentication-agent-1)" yes; is "no splash screen left" "$(n ^/usr/bin/ksplashqml)" 0
 systemctl --user list-units --failed --plain --no-legend | sed "s/^/failed: /"; v shot:/out/1-home.png

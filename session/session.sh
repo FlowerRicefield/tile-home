@@ -15,11 +15,14 @@ case "$1" in
 		sh "$0" active || exit 0
 		rm -f "$MARK"
 		exec systemctl --user start --no-block plasma-plasmashell.service ;;
-	splash)          # plasmashell would tell the splash screen that the desktop is there
-		for i in 1 2 3 4 5 6 7 8 9 10; do
-			busctl --user --auto-start=no call org.kde.KSplash /KSplash org.kde.KSplash setStage s desktop >/dev/null 2>&1 || exit 0
-			sleep 1
+	splash)          # plasmashell would close the splash screen; here it goes once Tile Home is up, or after 15 s
+		for i in $(seq 60); do
+			busctl --user --auto-start=no status org.tilehome.Shell >/dev/null 2>&1 && break
+			sleep 0.25
 		done
+		sleep 0.5
+		systemctl --user stop --no-block plasma-ksplash.service
+		pkill -u "$(id -u)" -x ksplashqml
 		exit 0 ;;
 esac
 
