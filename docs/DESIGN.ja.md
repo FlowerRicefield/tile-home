@@ -120,6 +120,13 @@
 - 聞き返さない。最初（何をするか）と最後（ボタン）だけ読めばわかる文にする
 - 不快を減らし、快を増やす。最後の判断は「さわりたい」と思えるか
 
+## plasmashellがいないとき
+
+- `backend/standin.py` が、通知の受け取りと、音量・明るさなどの表示を代わりにする。plasmashellがいる間は何もしない。
+- いなくなって20秒待ってから代わる（起動の途中や、落ちて立ち直る途中かもしれないため）。戻ってきたらすぐ返す。
+- `org.kde.plasmashell` の名前は取らない。取るとplasmashellが起動できず、いざというとき困る。音量などの合図はその名前あてに送られるので、`busctl monitor` で聞くだけにしている。
+- 確認は `bash tests/sandbox.sh tests/standin.sh` と `bash tests/clean/session.sh`。
+
 ## 言葉で頼む設定
 
 - 窓口は `tile-home settings`（`backend/tune.py`）。引数なしで一覧、`set 名前=値`、`undo`。変えられるのは `settings()` に並べたものだけで、値も範囲を確かめる。電源、削除、ネットワーク、Bluetooth、解像度、Superキーは入れない。
