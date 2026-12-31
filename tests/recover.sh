@@ -3,7 +3,7 @@
 #   bash tests/recover.sh
 # Only the process that wrote its own number into the sandbox's shell.log is ended.
 cd "$(dirname "$0")/.."; R=$PWD
-unset TILE_HOME_BACKEND        # set in shells opened from Tile Home: it means the installed copy
+unset TILE_HOME_BACKEND TILE_HOME_GUARD TILE_HOME_DIR        # set in shells opened from Tile Home: it means the installed copy
 if [ -z "$INNER" ]; then
 	T=$(mktemp -d "${TMPDIR:-$HOME/.cache}/recover.XXXX")
 	mkdir -p $T/run $T/data/kwin/effects $T/config $T/cache $T/home; chmod 700 $T/run

@@ -1,8 +1,36 @@
 #!/bin/sh
-# Start Tile Home, or bring it to the front if it is already running.
-D="$HOME/.local/share/tile-home"
-if pgrep -u "$(id -u)" -x tile-home.bin >/dev/null; then
+# Start Tile Home, or bring it to the front if it is already running. If it crashes it is opened again,
+# with the app that was in use still in front; the apps themselves are not touched.
+D="${TILE_HOME_DIR:-$HOME/.local/share/tile-home}"
+if [ -z "$TILE_HOME_FILES" ] && pgrep -u "$(id -u)" -x tile-home.bin >/dev/null; then
 	exec /usr/bin/python3 "$D/th.py" raise
 fi
-export TILE_HOME_BACKEND="$D/th.py"
-exec "$D/tile-home.bin" --main-pack "$D/tile-home.pck" "$@"
+export TILE_HOME_BACKEND="$D/th.py" TILE_HOME_GUARD=1
+LOG="${TILE_HOME_CACHE:-$HOME/.cache/tile-home}/crashes.log"
+stop=""; falls=0
+trap 'stop=1; kill -TERM "$P" 2>/dev/null' TERM INT HUP
+while :; do
+	began=$(date +%s)
+	"$D/tile-home.bin" --main-pack "$D/tile-home.pck" "$@" &
+	P=$!
+	wait "$P"; code=$?
+	while kill -0 "$P" 2>/dev/null; do wait "$P"; code=$?; done     # a signal to us ends the wait early
+	[ -z "$stop" ] || exit 0
+	case $code in
+		0|129|130|143) exit 0 ;;       # closed, or asked to end
+		75) falls=0; continue ;;       # wants to start again (another language)
+	esac
+	mkdir -p "$(dirname "$LOG")"; echo "$(date '+%F %T') ended with $code after $(($(date +%s) - began)) s" >> "$LOG"
+	[ $(($(date +%s) - began)) -lt 60 ] && falls=$((falls + 1)) || falls=1
+	if [ $falls -gt 3 ]; then
+		/usr/bin/python3 "$D/th.py" super-back >/dev/null 2>&1
+		echo "Tile Home keeps ending; see $LOG" >&2
+		exit 1
+	fi
+	# The whole session may be ending, or KWin itself is just starting again.
+	n=0
+	until qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded x >/dev/null 2>&1; do
+		n=$((n + 1)); [ $n -lt 40 ] && [ -z "$stop" ] || exit 1
+		sleep 0.5
+	done
+done

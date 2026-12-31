@@ -78,6 +78,16 @@
 - Hermesへは `hermes/plugin.js`（Hermesデスクトップのプラグイン。`install.sh` が入れる）が受け取り、新しいチャットで送る。受け渡しのファイルは本人だけが読め、受け取ったらすぐ空にする。90秒受け取られなければ消して知らせる。
 - 確認は `bash tests/sandbox.sh tests/find.sh`、`bash tests/typing.sh find`、`node tests/hermes_plugin.mjs`。
 
+## 壊れないために
+
+- `bin/tile-home` が画面（Godot）を見張る。落ちたら開き直し、1分以内に4回続いたらあきらめてSuperキーをKDEに返す。終了コード75は「開き直して」（言語の切り替え）。KWinごと落ちたときは、KWinが戻るのを20秒まで待つ。
+- 画面と `shell.py` は互いの返事を確かめる。`shell.py` が30秒答えなければ画面が終わらせ、次を起動する（`watch_shell`）。画面が答えないときは、使う人がSuperを押してから6秒待って終わらせる（`ask_ui`）。画面が隠れているだけのときに誤って落とさないため、押されるまで何もしない。
+- 部品は `backend/health.py` が10秒おきに見て、止まったものだけ起動し直す。黙って直し、4回目でも直らないときだけ知らせる。記録は `~/.cache/tile-home/mended`、`shell.log`、`crashes.log`。
+- `shell.js` は変化のたびに今の並びと各ウィンドウの元の見た目を書き出し（`remember`）、起動し直すときは続きから始める（`comeBack`）。これがないと、部品を直すたびにホームへ戻され、終了後にアプリの枠も戻らない。別のKWinで書いたものは使わない。
+- 設定は横に書いてから入れ替える。読めない設定は `.broken` に残し、最後に正しく起動したときの控え `.bak` を使う。クリップボードの履歴も同じ。
+- GLibに渡した関数は、実行が終わるまで必ず持っておく（`held`）。先に捨てると `shell.py` ごと落ちる。
+- 確認: `LIMIT=450 bash tests/sandbox.sh tests/health.sh`、`tests/damaged.sh`、長時間は `MINUTES=180 LIMIT=11400 bash tests/sandbox.sh tests/soak.sh`。
+
 ## ポケット
 
 - `backend/files.py` の `pockets` から `pocket_take` まで。ポケットは名前と条件だけで、`~/.config/tile-home/pockets.json` にある。中身はどこにも保存しない。

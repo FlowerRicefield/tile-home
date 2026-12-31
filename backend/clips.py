@@ -49,6 +49,37 @@ def db():
     return c
 
 
+def sound():
+    """At every start: is the history readable? A damaged one is set aside and the copy from the last start takes its place."""
+    path = os.path.join(BASE, "clips.sqlite")
+    good = path + ".bak"
+    for _ in range(2):
+        try:
+            c = db()
+            fine = c.execute("pragma quick_check").fetchone()[0] == "ok"
+            if fine:
+                b = sqlite3.connect(good + ".new")
+                c.backup(b)
+                b.close()
+                os.chmod(good + ".new", 0o600)
+                os.replace(good + ".new", good)
+            c.close()
+            if fine:
+                return
+        except sqlite3.OperationalError as e:       # busy, or no room: not damaged
+            print("clips:", e, file=sys.stderr, flush=True)
+            return
+        except sqlite3.DatabaseError:
+            pass
+        print("clips: the history was damaged; the last good copy is used", file=sys.stderr, flush=True)
+        os.replace(path, path + ".broken")
+        for x in ("-wal", "-shm", "-journal"):
+            if os.path.exists(path + x):
+                os.remove(path + x)
+        if os.path.exists(good):
+            os.replace(good, path)
+
+
 def setting(c, name, default="1"):
     r = c.execute("select value from settings where name=?", (name,)).fetchone()
     return r[0] if r else default
@@ -362,6 +393,7 @@ def daemon():
     if os.path.exists(SOCK):
         os.remove(SOCK)
     os.umask(0o077)
+    sound()
     board, lock = Board(), threading.Lock()
     with db() as c:
         trim(c)
@@ -383,6 +415,9 @@ def daemon():
                 if op == "quit":
                     con.sendall(b"ok\n")
                     os._exit(0)
+                if op == "ping":
+                    con.sendall(b"ok\n")
+                    return
                 if op == "paste":            # shell.py reads this and presses Ctrl+V
                     print("paste", arg, flush=True)
                     con.sendall(b"ok\n")

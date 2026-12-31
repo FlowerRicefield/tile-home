@@ -25,6 +25,10 @@ var active := true
 var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = true, blur = 40, frame = "steps", lang = "", pins = []}
 var cfg_path := ""
 var first_run := false
+var polling := false
+var unanswered := 0           # pings that shell.py has not answered
+var health_cb := Callable()
+var health_n := 0
 var backend := ""
 var apps := []
 var by_id := {}
@@ -141,11 +145,9 @@ func _ready() -> void:
 	var base := (sandbox if sandbox != "" else OS.get_environment("HOME")) + "/.config/tile-home"
 	DirAccess.make_dir_recursive_absolute(base)
 	cfg_path = base + "/config.json"
-	first_run = not FileAccess.file_exists(cfg_path)
+	first_run = not FileAccess.file_exists(cfg_path) and not FileAccess.file_exists(cfg_path + ".bak")
 	if not first_run:
-		var d = JSON.parse_string(FileAccess.get_file_as_string(cfg_path))
-		if d is Dictionary:
-			cfg.merge(d, true)
+		load_cfg()
 	L.use(cfg.lang)
 	OS.set_environment("TILE_HOME_LANG", L.now)     # for the helpers
 	col = DARK if cfg.dark else LIGHT
@@ -180,6 +182,8 @@ func _ready() -> void:
 		browser = d.get("browser", "")
 		for a in apps:
 			by_id[a.id] = a
+		for w in windows:                # after a crash apps are open already, and may be listed first
+			w.app = app_for(w.raw.cls)
 		if cfg.pins.is_empty():
 			reset_pins()
 		build_home()
@@ -208,6 +212,7 @@ func _ready() -> void:
 	t.wait_time = 5
 	t.timeout.connect(func():
 		poll()
+		watch_shell()
 		if page == "stage" and dock:
 			dock.queue_redraw())
 	add_child(t)
@@ -250,16 +255,51 @@ func api_done(t: Thread, cb: Callable, d: Dictionary) -> void:
 		cb.call(d)
 
 func poll() -> void:
-	if active:
+	if active and not polling:       # one that takes long must not pile up
+		polling = true
 		api(["status"], func(d):
+			polling = false
 			if not d.is_empty():
 				stat = d
 				set_windows(d.get("windows", []))
 			top.queue_redraw())
 
+func read_cfg(p: String) -> Dictionary:
+	var j := JSON.new()
+	if not FileAccess.file_exists(p) or j.parse(FileAccess.get_file_as_string(p)) != OK or not j.data is Dictionary:
+		return {}
+	return j.data
+
+func load_cfg() -> void:
+	# A damaged file must neither stop us nor be written over with the defaults: it is set aside, and the
+	# copy made at the last good start is used.
+	var d := read_cfg(cfg_path)
+	var good := not d.is_empty()
+	if not good:
+		if FileAccess.file_exists(cfg_path):
+			DirAccess.copy_absolute(cfg_path, cfg_path + ".broken")
+		d = read_cfg(cfg_path + ".bak")
+	for k in d:
+		var number: bool = d[k] is float and (cfg.get(k) is int or cfg.get(k) is float)
+		if not cfg.has(k) or typeof(d[k]) == typeof(cfg[k]) or number:
+			cfg[k] = d[k]
+	cfg.pins = cfg.pins.filter(func(i): return i is String)
+	if good:
+		DirAccess.copy_absolute(cfg_path, cfg_path + ".bak.new")
+		DirAccess.rename_absolute(cfg_path + ".bak.new", cfg_path + ".bak")
+	elif d.size():
+		save()
+
 func save() -> void:
-	var f := FileAccess.open(cfg_path, FileAccess.WRITE)
-	f.store_string(JSON.stringify(cfg, "  "))
+	# Written beside the old one, which then is replaced in one go: there is a whole file at any time.
+	var f := FileAccess.open(cfg_path + ".new", FileAccess.WRITE)
+	var ok := f != null and f.store_string(JSON.stringify(cfg, "  "))
+	if f:
+		f.flush()
+		ok = ok and f.get_error() == OK
+		f.close()
+	if not ok or DirAccess.rename_absolute(cfg_path + ".new", cfg_path) != OK:
+		toast(L.t("設定を保存できませんでした。空き容量を確かめてください"))
 
 func reset_pins() -> void:
 	cfg.pins = []
@@ -1192,11 +1232,15 @@ func show_cat(i: int) -> void:
 						cfg.lang = k[0]
 						save()
 						# Starting again is the simple way to say everything anew. Open apps stay.
+						if OS.get_environment("TILE_HOME_GUARD") != "":
+							get_tree().quit(75)      # bin/tile-home opens it again
+							return
 						OS.set_restart_on_exit(true, OS.get_cmdline_args())
 						get_tree().quit())))
 			var q := add_row(L.t("Tile Homeを終了する"), "link")
 			q.pressed.connect(func(): get_tree().quit())
 		5:
+			add_row(L.t("調子を確かめる"), "link", "", L.t("部品がどれも動いているか調べて、止まっていれば直します")).pressed.connect(open_sub.bind(L.t("調子を確かめる"), show_health))
 			var g5 := gen
 			api(["sysinfo"], func(d):
 				if g5 != gen or d.is_empty(): return
@@ -1216,6 +1260,39 @@ func show_cat(i: int) -> void:
 				cmd("super:%d" % int(cfg.superkey)))
 			for r in KEYS:
 				add_row(L.t(r[0]), "value", L.t(r[1]))
+
+func show_health() -> void:
+	var g := gen
+	health_n += 1
+	var n := health_n
+	head(L.t("調べています…"))
+	var show := func(e: Dictionary):
+		if g != gen or n != health_n:
+			return
+		health_n += 1                 # the first answer counts
+		new_rows()
+		head(subs.back()[0])
+		var ok: bool = e.parts.all(func(p): return p.ok)
+		head(L.t("どれも大丈夫です") if ok else L.t("使えないものがあります。直し続けています"))
+		for p in e.parts:
+			add_row(p.name, "value", L.t("大丈夫") if p.ok else L.t("使えません"))
+		if e.mended.size():
+			head(L.t("最近1週間に直したもの"))
+			for r in e.mended:
+				add_row(r.name, "value", r.at)
+		head("")
+		add_row(L.t("全部を起動し直す"), "link", "", L.t("開いているアプリはそのままです")).pressed.connect(func():
+			restart_shell()
+			toast(L.t("起動し直しました")))
+		for r in rows.get_children():
+			if r is Item:
+				quiet = true
+				r.grab_focus()
+				break
+	health_cb = show
+	cmd("health")
+	await get_tree().create_timer(12.0).timeout
+	show.call({parts = [{name = L.t("Tile Homeの土台"), ok = false}], mended = []})
 
 func add_row(t: String, control := "", value: Variant = "", sub := "") -> Item:
 	var r := Item.new(self, "row", t)
@@ -1477,6 +1554,24 @@ func start_shell() -> void:
 	if cfg.superkey:
 		cmd("super:1")
 
+func watch_shell() -> void:
+	# It may also hang instead of ending. Six answers missing is half a minute.
+	if not pipe:
+		return
+	if unanswered >= 6:
+		unanswered = 0
+		OS.kill(shell_pid)            # shell_ended() starts the next one
+		return
+	unanswered += 1
+	cmd("ping")
+
+func restart_shell() -> void:
+	shell_falls.clear()
+	if pipe:
+		OS.kill(shell_pid)
+	else:
+		start_shell()
+
 # Without shell.py neither the Super key nor pads work, so it is started again. Its errors
 # are in ~/.cache/tile-home/shell.log.
 func shell_ended() -> void:
@@ -1492,11 +1587,14 @@ func shell_ended() -> void:
 	var now := Time.get_ticks_msec()
 	shell_falls = shell_falls.filter(func(t): return now - t < 60000)
 	shell_falls.append(now)
-	if shell_falls.size() > 5:
+	unanswered = 0
+	var hopeless := shell_falls.size() > 5
+	if shell_falls.size() == 6:
 		push_error("shell.py keeps ending; see ~/.cache/tile-home/shell.log")
-		return
-	await get_tree().create_timer(0.5).timeout
-	if closing:
+		api(["super-back"])           # better KDE's Super key than none
+		toast(L.t("ショートカットが使えません。直し続けています"))
+	await get_tree().create_timer(20.0 if hopeless else 0.5).timeout
+	if closing or pipe:
 		return
 	start_shell()
 	cmd("open:" + opened)
@@ -1510,6 +1608,13 @@ func on_shell(e: Dictionary) -> void:
 	if OS.get_environment("TILE_HOME_LOG") != "":
 		print(JSON.stringify(e), " page=", page)
 	match e.ev:
+		"pong":
+			unanswered = 0
+		"ping":
+			cmd("pong")
+		"health":
+			if health_cb.is_valid():
+				health_cb.call(e)
 		"apps":
 			reload_apps()
 		"all":

@@ -792,6 +792,11 @@ def main():
         out({"ok": True})
     elif c == "sysinfo":
         out(sysinfo())
+    elif c == "super-back":
+        import dbus
+        import supers
+        supers.Supers(dbus.SessionBus()).give_back()
+        out({"ok": True})
     elif c == "raise":
         out(wm.raise_home())
     elif c == "desktop":

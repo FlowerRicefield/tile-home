@@ -3,7 +3,7 @@
 # The scenario is sourced once Tile Home is up. It has $T (its folder), $H (the fake home),
 # v ... (tests/vinput.py) and s NAME (screenshot into $T).
 cd "$(dirname "$0")/.."; R=$PWD
-unset TILE_HOME_BACKEND        # set in shells opened from Tile Home: it means the installed copy
+unset TILE_HOME_BACKEND TILE_HOME_GUARD TILE_HOME_DIR        # set in shells opened from Tile Home: it means the installed copy
 if [ -z "$INNER" ]; then
 	T=$(mktemp -d "${TMPDIR:-$HOME/.cache}/sandbox.XXXX"); H=$T/home
 	mkdir -p $T/run $T/data/kwin/effects $T/config $T/cache $H; chmod 700 $T/run

@@ -40,7 +40,7 @@ Item {
             pillTop = Math.max(100, e.top);
             pillText = e.value < 0 ? e.text : pillIcon === "mute" ? "消音" : e.value + "%";
             pillKeys = [];
-            pill(1600);
+            pill(e.ms || 1600);
         } else if (e.t === "cursor") {
             pillIcon = "pointer";
             pillValue = -1;

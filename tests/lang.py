@@ -32,6 +32,13 @@ for f in sorted(glob.glob("backend/*.py")):
         used.add(m.group(1))
         if m.group(1) not in table:
             print(f"{f}: no English: {m.group(1)}"); bad += 1
+import ast
+for node in ast.parse(open("backend/health.py", encoding="utf-8").read()).body:      # names translated where they are used
+    if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "NAMES":
+        for s in ast.literal_eval(node.value).values():
+            used.add(s)
+            if s not in table:
+                print("backend/health.py: no English:", s); bad += 1
 marks = lambda s: re.findall(r"%[\d.]*[sdf]", s)
 for a, b in table.items():
     if marks(a) != marks(b):

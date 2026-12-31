@@ -9,10 +9,12 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 from collections import deque
 
@@ -40,6 +42,7 @@ import dbus.service
 
 import notes
 import find
+import health
 import lang
 import pad
 import supers
@@ -50,6 +53,9 @@ import tray
 NAME = "org.tilehome.Shell"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAUSED = os.path.join(th.CACHE, "paused")     # KWin effects to put back, also after a crash
+MENDED = os.path.join(th.CACHE, "mended")
+# What is on stage, for the next shell.py if this one ends without being asked to. Gone after a logout.
+STAGE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or th.CACHE, "tile-home-stage.json")
 
 
 glib = ctypes.CDLL("libglib-2.0.so.0")
@@ -83,10 +89,24 @@ class Shell(dbus.service.Object):
         self.super_at = 0
         self.find_ready = self.find_wanted = False
         self.keys_on = None
+        self.stage = None         # from remember() in shell.js
+        self.next_at = self.show_at = time.monotonic()     # last sign of life of shell.js, osd.qml
+        self.opening = 0
+        self.asked_ui = 0
         self.line = {"on": False, "rects": []}
 
     def push(self, cmd):
+        if cmd == "ping":
+            say('{"ev":"pong"}')
+            return
+        if cmd == "pong":
+            self.asked_ui = 0
+            return
+        if cmd == "health":
+            threading.Thread(target=lambda: say(json.dumps({"ev": "health", **keeper.report()}, ensure_ascii=False)), daemon=True).start()
+            return
         if cmd in ("toggle", "guide"):    # Super, home button of a pad
+            self.ask_ui()
             now = time.monotonic()
             twice = now - self.super_at < 0.4
             self.super_at = 0 if twice else now
@@ -161,6 +181,20 @@ class Shell(dbus.service.Object):
         self.queue.append(cmd)
         self.flush()
 
+    def ask_ui(self):
+        """Super was pressed. If our own window does not even answer, it hangs: end it, bin/tile-home opens it again."""
+        if self.asked_ui or not os.environ.get("TILE_HOME_GUARD"):
+            return
+        self.asked_ui = mine = time.monotonic()
+        say('{"ev":"ping"}')
+
+        def check(_):
+            if self.asked_ui == mine:
+                print("the window does not answer", file=sys.stderr, flush=True)
+                os.kill(UI, signal.SIGKILL)
+            return 0
+        after(6000, check)
+
     def flush(self, force=False):
         if self.waiting and (self.queue or force):
             reply, self.waiting = self.waiting, None
@@ -170,6 +204,10 @@ class Shell(dbus.service.Object):
     def Event(self, s):
         if s == '{"ev":"bye"}':
             finish()
+        if s.startswith('{"ev":"keep"'):
+            self.stage = json.loads(s)
+            keep_stage()
+            return
         if s.startswith('{"ev":"float"'):
             idle(lambda: mode("tile-home-float", "float.qml", "true" in s))
             return
@@ -185,6 +223,7 @@ class Shell(dbus.service.Object):
     @dbus.service.method(NAME, out_signature="s", async_callbacks=("ok", "err"))
     def Next(self, ok, err):
         self.waiting = ok
+        self.next_at = time.monotonic()
         self.flush()
 
     @dbus.service.method(NAME, in_signature="s")
@@ -263,6 +302,7 @@ class Shell(dbus.service.Object):
     @dbus.service.method(NAME, out_signature="s", async_callbacks=("ok", "err"))
     def Show(self, ok, err):
         self.showing = ok
+        self.show_at = time.monotonic()
         self.flush_show()
 
     # The search bar (find.qml) runs in its own process, started on first use and kept.
@@ -274,6 +314,15 @@ class Shell(dbus.service.Object):
         global finder
         if finder and finder.poll() is None and self.find_ready:
             self.FindOpen(json.dumps({"dark": dark(), "full": bool(self.front and self.front[1])}))
+            self.opening = mine = time.monotonic()
+
+            def check(_):
+                if self.opening == mine:          # neither opened nor closed: it hangs
+                    print("the search bar does not answer", file=sys.stderr, flush=True)
+                    self.find_wanted = True
+                    finder_start()
+                return 0
+            after(2500, check)
             return
         self.find_wanted = True
         if not finder or finder.poll() is not None:
@@ -289,6 +338,7 @@ class Shell(dbus.service.Object):
     @dbus.service.method(NAME, in_signature="s")
     def FindState(self, on):
         """The grip between two apps lies above everything, so also above the search bar."""
+        self.opening = 0
         if self.line["on"]:
             self.show(t="line", dark=dark(), **{**self.line, "on": on != "1"})
 
@@ -550,6 +600,16 @@ def load(name, file):
     path = os.path.join(HERE, file)
     if file.endswith(".qml"):
         sc.loadDeclarativeScript(fresh(path), name, signature="ss")
+    elif file == "shell.js":
+        # In the middle of things it goes on where it was, instead of sending the user home.
+        with open(path, encoding="utf-8") as f:
+            code = f.read()
+        if shell.stage:
+            code = code.replace("const RESUME = null;", "const RESUME = " + json.dumps(shell.stage) + ";", 1)
+        path = os.path.join(th.CACHE, "shell.js")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(code)
+        sc.loadScript(path, name, signature="ss")
     else:
         sc.loadScript(fresh(path), name, signature="ss")
     # Not /Scripting/Script<n>.run: KWin reuses those numbers after an unload, so
@@ -582,6 +642,9 @@ finder = None
 def finder_start():
     global finder
     shell.find_ready = False
+    if finder:
+        finder.kill()                # also one that hangs
+        finder.wait()
     qml = next((p for p in ("/usr/lib/qt6/bin/qml", "/usr/lib64/qt6/bin/qml") if os.path.exists(p)), "qml6")
     env = {**os.environ, "QT_WAYLAND_DISABLE_WINDOWDECORATION": "1", "QT_FORCE_STDERR_LOGGING": "1", "QT_QUICK_CONTROLS_STYLE": "Basic"}
     env.pop("QT_WAYLAND_SHELL_INTEGRATION", None)
@@ -619,11 +682,25 @@ def super_take(tries):
     after(200, go)
 
 
+def held(fn):
+    """A callback for GLib, kept until it has run. Freed any earlier, GLib would jump into nothing and take us down;
+    freed while it still runs, it would do the same, so the last ones done stay a little longer."""
+    def cb(_):
+        try:
+            fn(None)
+        except Exception:
+            traceback.print_exc()
+        waiting_cbs.pop(key, None)
+        done_cbs.append(f)
+        return 0
+    f = CB(cb)
+    key = id(f)
+    waiting_cbs[key] = f
+    return f
+
+
 def after(ms, fn):
-    f = CB(fn)
-    keep_timers.append(f)
-    del keep_timers[:-50]
-    glib.g_timeout_add(ms, f, None)
+    glib.g_timeout_add(ms, held(fn), None)
 
 
 def watch_apps():
@@ -672,7 +749,31 @@ def keep_clips():
         time.sleep(3)
 
 
+def keep_stage():
+    try:
+        with open(STAGE + ".new", "w") as f:
+            json.dump({**shell.stage, "kwin": str(bus.get_name_owner("org.kde.KWin"))}, f)
+        os.replace(STAGE + ".new", STAGE)
+    except (OSError, dbus.DBusException):
+        pass
+
+
+def last_stage():
+    """What was on stage when the last run broke off, if that was in this very KWin."""
+    try:
+        with open(STAGE) as f:
+            d = json.load(f)
+        if d.pop("kwin") == str(bus.get_name_owner("org.kde.KWin")):
+            health.note(MENDED, "base")
+            return d
+    except (OSError, ValueError, KeyError, AttributeError, dbus.DBusException):
+        pass
+    return None
+
+
 def finish():
+    if asked_to_quit and os.path.exists(STAGE):
+        os.remove(STAGE)
     if clip_keeper:
         clip_keeper.terminate()
     ring.use(False)
@@ -695,31 +796,44 @@ def finish():
 
 def idle(fn):
     """Run fn on the D-Bus thread once it is free."""
-    def cb(_):
-        fn()
-        return 0
-    f = CB(cb)
-    keep.append(f)
-    del keep[:-200]
-    glib.g_idle_add(f, None)
+    glib.g_idle_add(held(lambda _: fn()), None)
 
 
 def read_stdin():
     def later(cmd):
         idle(lambda: shell.push(cmd))
+    global asked_to_quit
     for line in sys.stdin:
         if line.strip():
+            asked_to_quit = line.strip() == "quit"
             later(line.strip())
     later("quit")
     threading.Timer(3, os._exit, [1]).start()
 
 
-keep = []
-keep_timers = []
+waiting_cbs, done_cbs = {}, deque(maxlen=50)
+UI = os.getppid()
+asked_to_quit = False
 super_on = False
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 dbus.mainloop.glib.threads_init()
 bus = dbus.SessionBus()
+
+
+def alone():
+    """After a crash the last one may still be putting things back. One that never finishes is ended."""
+    for n in range(40):
+        if not bus.name_has_owner(NAME):
+            return
+        if n == 30:
+            try:
+                os.kill(int(bus.get_unix_process_id(NAME)), signal.SIGKILL)
+            except (OSError, dbus.DBusException):
+                pass
+        time.sleep(0.2)
+
+
+alone()
 pads = pad.Pads(pad_event)
 shell = Shell(bus)
 center = Center(bus)
@@ -748,6 +862,7 @@ with open(PAUSED, "w") as f:
 for n in paused:
     effect("unloadEffect", n)
 effect("loadEffect", "tile_home_motion")
+shell.stage = last_stage()
 load("tile-home-shell", "shell.js")
 load("tile-home-quick", "quick.qml")
 load("tile-home-tray", "tray.qml")
@@ -761,5 +876,56 @@ threading.Thread(target=read_stdin, daemon=True).start()
 threading.Thread(target=keep_clips, daemon=True).start()
 if not os.environ.get("TILE_HOME_FILES") or os.environ.get("TILE_HOME_WATCH"):
     threading.Thread(target=watch_apps, daemon=True).start()
+
+
+def unwell_since(at, what):
+    # They ask again within moments of every answer, and beat() answers every ten seconds.
+    return what is not None or time.monotonic() - at < 25
+
+
+def mend_super():
+    mode("tile-home-super", "super.js", True)
+    super_take(20)
+
+
+def mend_panels():
+    load("tile-home-quick", "quick.qml")
+    load("tile-home-tray", "tray.qml")
+
+
+def mend_clips():
+    if clip_keeper and clip_keeper.poll() is None:
+        clip_keeper.kill()           # keep_clips() starts the next one
+
+
+def mend_find():
+    if not finder or finder.poll() is not None:
+        finder_start()
+
+
+def trouble(text):
+    if shell.away:
+        return
+    shell.show(t="osd", icon="info", text=text, value=-1, top=100, ms=6000, dark=dark())
+    say(json.dumps({"ev": "toast", "text": text}, ensure_ascii=False))
+
+
+keeper = health.Health({
+    "windows": (lambda: unwell_since(shell.next_at, shell.waiting) and keeper.loaded("tile-home-shell"), lambda: load("tile-home-shell", "shell.js")),
+    "super": (lambda: not super_on or (keeper.loaded("tile-home-super") and keeper.keys_ours()), mend_super),
+    "osd": (lambda: unwell_since(shell.show_at, shell.showing) and keeper.loaded("tile-home-osd"), lambda: load("tile-home-osd", "osd.qml")),
+    "panels": (lambda: keeper.loaded("tile-home-quick", "tile-home-tray") and (not shell.keys_on or keeper.loaded("tile-home-keys")),
+               lambda: (mend_panels(), shell.keys_on and mode("tile-home-keys", "keys.js", True))),
+    "clips": (lambda: clips_answer(), mend_clips),
+    "find": (lambda: finder is not None and finder.poll() is None, mend_find),
+}, idle, trouble, MENDED)
+
+
+def clips_answer():
+    import clips
+    return clips.tell("ping")
+
+
+keeper.start(int(os.environ.get("TILE_HOME_HEALTH", "20")))
 after(4000, lambda _: 0 if finder else finder_start() or 0)     # ready before it is first asked for
 glib.g_main_loop_run(glib.g_main_loop_new(None, 0))

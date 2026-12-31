@@ -49,11 +49,14 @@ class Supers:
             timeout=3)
 
     def saved(self):
-        try:
-            with open(SAVED) as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            return []
+        # Losing these would cost the user KDE's shortcuts, so there are two.
+        for p in (SAVED, SAVED + ".bak"):
+            try:
+                with open(p) as f:
+                    return [[a, keys] for a, keys in json.load(f) if len(a) == 4]
+            except (OSError, ValueError, TypeError):
+                pass
+        return []
 
     def take(self):
         """Free the Super key, noting what was there. Safe to call again; returns False until super.js is ready."""
@@ -64,9 +67,12 @@ class Supers:
         new = [[a, keys] for a, keys in found if (a[0], a[1]) not in known]
         if new:
             os.makedirs(os.path.dirname(SAVED), exist_ok=True)
-            with open(SAVED + ".new", "w") as f:
-                json.dump(saved + new, f, ensure_ascii=False, indent=1)
-            os.replace(SAVED + ".new", SAVED)
+            for p in (SAVED, SAVED + ".bak"):
+                with open(p + ".new", "w") as f:
+                    json.dump(saved + new, f, ensure_ascii=False, indent=1)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(p + ".new", p)
         for a, keys in found:
             self.put(a, [k for k in keys if not uses_super(k)])
         for a in mine:
@@ -82,8 +88,9 @@ class Supers:
                 self.put(a, [])
         for a, keys in self.saved():
             self.put(a, keys)
-        if os.path.exists(SAVED):
-            os.remove(SAVED)
+        for p in (SAVED, SAVED + ".bak"):
+            if os.path.exists(p):
+                os.remove(p)
 
 
 if __name__ == "__main__":        # used by uninstall.sh, or by hand after a crash

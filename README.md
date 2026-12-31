@@ -74,6 +74,8 @@ If it ever crashes and the Super key does not come back:
 /usr/bin/python3 ~/.local/share/tile-home/supers.py
 ```
 
+Tile Home looks after itself: a part that stops is started again, and after a crash it opens again with your apps where they were. Settings, About this PC, Check-up shows how it is doing.
+
 ## Privacy
 
 Nothing is sent anywhere, except what you search for on the web or send to your phone yourself. The clipboard history stays on your computer, readable only by you. Copies that a password manager marks as secret are not kept; other passwords you copy are. You can turn the history off on the clipboard page.

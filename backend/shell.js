@@ -3,6 +3,7 @@
 // between home and an app feels like one continuous place.
 const GAP = 12;      // canvas px around an app; must match main.gd
 const BAR = 84;      // canvas px of the bottom bar; must match main.gd
+const RESUME = null;  // what remember() noted, when shell.py has to start this script again
 let home = true;     // home is showing (otherwise an app is)
 let paused = false;  // the plain KDE desktop is showing
 let cur = null, curId = "", prevId = "", curSince = 0;
@@ -11,19 +12,19 @@ const SPLIT_GAP = 16;
 let ratio = 0.5;      // share of the left app
 let dividing = false; // the line between the two is being dragged
 let split = false, zoom = false, sel = 0, slots = [null, null];
-const big = {};      // apps the user maximized: they cover the whole screen, bar included
+const big = RESUME ? RESUME.big : {};      // apps the user maximized: they cover the whole screen, bar included
 const bornAt = {};
 let osk = false;      // the on-screen keyboard is open
 let floatOn = false;
 let hoverSlot = -1, hoverFrom = {x: 0, y: 0};
 let inside = "";     // Tile Home's own page (files, photos) that Alt+Tab offers like an app
 let goneAt = 0;
-const saved = {};    // window id -> look before Tile Home changed it
+const saved = RESUME ? RESUME.saved : {};    // window id -> look before Tile Home changed it
 const tracked = {};
 const lifted = {};   // dialogs kept in front
 
 // KWin's own "drag to a screen edge" tiling would fight with the frame.
-const edges = {tile: options.electricBorderTiling, max: options.electricBorderMaximize};
+const edges = RESUME ? RESUME.edges : {tile: options.electricBorderTiling, max: options.electricBorderMaximize};
 options.electricBorderTiling = false;
 options.electricBorderMaximize = false;
 
@@ -32,6 +33,38 @@ function isHome(w) { return w && w.normalWindow && w.resourceClass === "Tile Hom
 function isApp(w) { return w && w.managed && w.pid > 0 && !w.popupWindow && w.normalWindow && !w.skipTaskbar && !w.transient && !isHome(w); }
 function homeWindow() { return workspace.windowList().find(isHome); }
 function emit(o) { callDBus("org.tilehome.Shell", "/Shell", "org.tilehome.Shell", "Event", JSON.stringify(o)); }
+
+// Noted outside after every change, so that a restart goes unseen: the same app in front, the same
+// pair, and every window still gets back the look it had before Tile Home.
+let noted = "", noting = false;
+function remember() {
+    if (noting) return;
+    noting = true;
+    later(80, () => {
+        noting = false;
+        const s = JSON.stringify({ev: "keep", front: home || paused ? "" : curId, paused: paused, ratio: ratio, sel: sel, zoom: zoom,
+                                  slots: split && !pending() ? slots.map(id) : [], big: big, saved: saved, edges: edges});
+        if (s === noted) return;
+        noted = s;
+        callDBus("org.tilehome.Shell", "/Shell", "org.tilehome.Shell", "Event", s);
+    });
+}
+
+function comeBack() {
+    if (!RESUME) return false;
+    for (const k in saved) if (!find(k)) delete saved[k];
+    for (const k in big) if (!find(k)) delete big[k];
+    if (RESUME.paused) { paused = true; home = false; cover(false); emit({ev: "desktop"}); return true; }
+    const w = find(RESUME.front);
+    if (!w || !isApp(w) || w.minimized) return false;
+    const two = RESUME.slots.map(find);
+    if (two.length === 2 && two[0] && two[1]) { split = true; slots = two; ratio = RESUME.ratio; }
+    home = false;
+    enter(w, true);
+    if (split && RESUME.zoom) toggleZoom();
+    workspace.activeWindow = w;
+    return true;
+}
 
 function screen() {
     const h = homeWindow();
@@ -70,6 +103,7 @@ function floating() {
 }
 
 function setBig(w, on) {
+    remember();
     if (on) big[id(w)] = true; else delete big[id(w)];
     if ((w.maximizeMode === 3) !== on) w.setMaximize(on, on);
     workspace.raiseWindow(w);
@@ -88,6 +122,7 @@ function swap() {
 
 function layout() {
     floating();
+    remember();
     if (!split) { emit({ev: "layout", ids: []}); return; }
     const g = screen(), k = scale();
     const c = r => [(r.x - g.x) / k, (r.y - g.y) / k, r.width / k, r.height / k];
@@ -174,6 +209,7 @@ function hover() {
 
 function embed(w) {
     if (paused || w.move || w.resize) return;
+    remember();
     const g = w.frameGeometry, k = id(w);
     if (w.fullScreen) {
         // Only the one in use is in front by itself: with the search bar open, home would cover it.
@@ -283,6 +319,7 @@ function leaveSlot(i) {
 }
 
 function goHome(closed) {
+    remember();
     if (pending()) endSplit();
     paused = false;
     home = true;
@@ -439,6 +476,7 @@ function activated(w) {
 
 function removed(w) {
     const k = id(w);
+    if (saved[k]) remember();
     if (w.pid > 0 && !w.popupWindow) goneAt = Date.now();
     delete saved[k];
     delete big[k];
@@ -573,6 +611,7 @@ function command(c) {
         cur = null;
         restoreAll();
         cover(false);
+        remember();
         for (const w of workspace.windowList()) if (w.minimizable) w.minimized = true;
         emit({ev: "desktop"});
     } else if (name === "quit") {
@@ -598,5 +637,5 @@ workspace.windowRemoved.connect(removed);
 workspace.windowActivated.connect(activated);
 workspace.cursorPosChanged.connect(hover);
 for (const w of workspace.windowList()) if (isApp(w)) track(w); else if (isHome(w)) guardHome(w);
-if (homeWindow()) goHome();
+if (homeWindow() && !comeBack()) goHome();
 pump();

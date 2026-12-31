@@ -104,8 +104,13 @@ def known():
         with open(KNOWN) as f:
             d = json.load(f)
         return {"tags": d["tags"], "projects": d["projects"], "files": d.get("files", [])}
-    except (OSError, ValueError, KeyError):
-        return {"tags": [], "projects": [], "files": []}
+    except FileNotFoundError:
+        pass
+    except (ValueError, KeyError, TypeError, AttributeError):
+        os.replace(KNOWN, KNOWN + ".broken")       # only the lists to choose from; the tags are on the files
+    except OSError:
+        pass
+    return {"tags": [], "projects": [], "files": []}
 
 
 def set_attr(path, name, value):
