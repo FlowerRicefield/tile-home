@@ -78,6 +78,15 @@
 - Hermesへは `hermes/plugin.js`（Hermesデスクトップのプラグイン。`install.sh` が入れる）が受け取り、新しいチャットで送る。受け渡しのファイルは本人だけが読め、受け取ったらすぐ空にする。90秒受け取られなければ消して知らせる。
 - 確認は `bash tests/sandbox.sh tests/find.sh`、`bash tests/typing.sh find`、`node tests/hermes_plugin.mjs`。
 
+## ポケット
+
+- `backend/files.py` の `pockets` から `pocket_take` まで。ポケットは名前と条件だけで、`~/.config/tile-home/pockets.json` にある。中身はどこにも保存しない。
+- 索引は持たず、開くたびにホームの下を全部見る（`gather`。約13万件で0.6秒、起動直後は2秒ほど）。索引とのずれが起きないほうを選んだ。隠しファイル、リンク、`node_modules` は見ない。
+- 条件に合うフォルダーは1つとして出し、その中身は並べない。フォルダーを入れると付くのはフォルダーだけ、外すときは中身からも外す（でないと中身がばらばらに出てくる）。
+- プロジェクトは複数持てる。`user.tile-home.project` に1行に1つ。
+- 画面では `pocket:` が一覧、`pocket:<id>` が中身という場所として扱う（`library.gd`）。ポケットの中に「ごみ箱に入れる」は出さない。
+- 確認は `/usr/bin/python3 tests/files_backend.py`、`bash tests/sandbox.sh tests/pockets.sh`。
+
 ## 言語
 
 - 画面の文は日本語で書き、英語は `lang/en.json` の表で引く（鍵は日本語の文そのもの）。Godotは `L.t()`（`lang.gd`）、Pythonは `lang.t()`（`backend/lang.py`）。KWinが読むQMLとJSは、`shell.py` の `fresh` が読み込む前に訳文へ差し替える。Alt+Tabの見た目だけは中に両方を持つ。

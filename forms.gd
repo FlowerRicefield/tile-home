@@ -155,8 +155,8 @@ static func split_tags(t: String) -> Array:
 
 static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 	var had: Array = list[0].get("tags", []).filter(func(t): return list.all(func(e): return t in e.get("tags", [])))
-	var project: String = list[0].get("project", "")
-	var mixed: bool = list.any(func(e): return e.get("project", "") != project)
+	var project: String = L.t("、").join(list[0].get("projects", []))
+	var mixed: bool = list.any(func(e): return e.get("projects", []) != list[0].get("projects", []))
 	if mixed:
 		project = ""
 	var folders: bool = list.any(func(e): return e.kind == "folder")
@@ -166,29 +166,7 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 	var tags := field(m, p, Rect2(60, 146, 1040, 76), L.t("、").join(had), L.t("例: 旅行、仕事"))
 	p.add_child(words(m, L.t("プロジェクトID"), Rect2(60, 354, 1000, 34), 22))
 	var proj := field(m, p, Rect2(60, 392, 1040, 76), project, L.t("ばらばらです（入力すると全部そろえます）") if mixed else L.t("例: P-001"))
-	var sync := []
-	# Those used before, to press instead of typing.
-	for row in [[known.get("tags", []), 238.0, tags], [known.get("projects", []), 484.0, proj]]:
-		var x := 60.0
-		for t in row[0]:
-			var w := minf(Item.BOLD.get_string_size(t, 0, -1, 24).x + 48, 300)
-			if x + w > 1100:
-				break
-			var box: LineEdit = row[2]
-			var i := button(m, p, Rect2(x, row[1], w, 56), t, func():
-				if box == proj:
-					box.text = "" if box.text == t else t
-				else:
-					var now := split_tags(box.text)
-					if t in now: now.erase(t)
-					else: now.append(t)
-					box.text = L.t("、").join(now)
-				for s in sync: s.call(), "tab")
-			sync.append(func():
-				i.selected = box.text.strip_edges() == t if box == proj else t in split_tags(box.text)
-				i.queue_redraw())
-			x += w + 10
-	for s in sync: s.call()
+	var sync := used(m, p, [[known.get("tags", []), 238.0, tags], [known.get("projects", []), 484.0, proj]])
 	var deep := {on = folders}
 	if folders:
 		deep.item = button(m, p, Rect2(60, 568, 1040, 64), "", func():
@@ -211,6 +189,65 @@ static func label(m, list: Array, known: Dictionary, done: Callable) -> void:
 	tags.grab_focus()
 	tags.caret_column = tags.text.length()
 
+static func used(m, p: Panel, rows: Array) -> Array:
+	# Those used before, to press instead of typing: [[words, y, box]]. Returns what to call when a box changes.
+	var sync := []
+	for row in rows:
+		var x := 60.0
+		for t in row[0]:
+			var w := minf(Item.BOLD.get_string_size(t, 0, -1, 24).x + 48, 300)
+			if x + w > 1100:
+				break
+			var box: LineEdit = row[2]
+			var i := button(m, p, Rect2(x, row[1], w, 56), t, func():
+				var now := split_tags(box.text)
+				if t in now: now.erase(t)
+				else: now.append(t)
+				box.text = L.t("、").join(now)
+				for s in sync: s.call(), "tab")
+			sync.append(func():
+				i.selected = t in split_tags(box.text)
+				i.queue_redraw())
+			x += w + 10
+	for s in sync: s.call()
+	return sync
+
+# --- a pocket: its name and what belongs in it
+
+static func pocket(m, e: Dictionary, known: Dictionary, done: Callable) -> void:
+	var p := panel(m, L.t("ポケットの設定") if e.size() else L.t("新しいポケット"), Vector2(1160, 960))
+	p.add_child(words(m, L.t("プロジェクト"), Rect2(60, 100, 1000, 34), 22))
+	var proj := field(m, p, Rect2(60, 138, 1040, 76), L.t("、").join(e.get("projects", [])), L.t("例: 夏の旅行"))
+	p.add_child(words(m, L.t("タグ（「、」か「,」で区切る）"), Rect2(60, 304, 1000, 34), 22))
+	var tags := field(m, p, Rect2(60, 342, 1040, 76), L.t("、").join(e.get("tags", [])), L.t("例: 旅行、仕事"))
+	var sync := used(m, p, [[known.get("projects", []), 230.0, proj], [known.get("tags", []), 434.0, tags]])
+	p.add_child(words(m, L.t("2つ以上あるとき"), Rect2(60, 508, 1000, 34), 22))
+	var how := {all = e.get("all", false)}
+	var both := []
+	for k in [[false, L.t("どれかに合うものを集める"), 60], [true, L.t("全部に合うものだけ集める"), 590]]:
+		var i := button(m, p, Rect2(k[2], 546, 510, 64), k[1], func():
+			how.all = k[0]
+			for n in 2:
+				both[n].selected = how.all == (n == 1)
+				both[n].queue_redraw(), "tab")
+		i.selected = how.all == k[0]
+		both.append(i)
+	p.add_child(words(m, L.t("ポケットの名前"), Rect2(60, 636, 1000, 34), 22))
+	var title := field(m, p, Rect2(60, 674, 1040, 76), e.get("name", ""), L.t("空のままなら、プロジェクトやタグと同じ名前になります"))
+	var ok := func():
+		if split_tags(proj.text).is_empty() and split_tags(tags.text).is_empty():
+			m.toast(L.t("プロジェクトかタグを1つ以上入れてください"))
+			return
+		m.close_overlay()
+		done.call({id = e.get("id", ""), name = title.text, projects = proj.text, tags = tags.text, all = how.all})
+	for b in [proj, tags, title]:
+		b.text_changed.connect(func(_t): for s in sync: s.call())
+		b.text_submitted.connect(func(_t): ok.call())
+	button(m, p, Rect2(60, 820, 500, 84), L.t("やめる"), func(): m.close_overlay())
+	button(m, p, Rect2(600, 820, 500, 84), L.t("決定"), ok)
+	proj.grab_focus()
+	proj.caret_column = proj.text.length()
+
 static func i_show(i: Item, on: bool) -> void:
 	i.title = ("✓  " if on else "") + L.t("フォルダーの中身すべてにも付ける")
 	i.selected = on
@@ -224,7 +261,7 @@ static func filter(m, all: Array, want: Dictionary, done: Callable) -> void:
 	for k in [["project", L.t("プロジェクト")], ["tag", L.t("タグ")], ["album", L.t("フォルダー")]]:
 		var n := {}
 		for e in all:
-			for v in (e.get("tags", []) if k[0] == "tag" else [e.get(k[0], "")]):
+			for v in (e.get({tag = "tags", project = "projects"}[k[0]], []) if k[0] != "album" else [e.album]):
 				if v != "":
 					n[v] = n.get(v, 0) + 1
 		var names := n.keys()
@@ -299,7 +336,7 @@ static func details(m, list: Array, d: Dictionary) -> void:
 		rows.append([L.t("長さ"), "%d:%02d" % [int(d.seconds) / 60, int(d.seconds) % 60]])
 	if list.size() == 1:
 		rows.append([L.t("タグ"), L.t("、").join(d.get("tags", [])) if d.has("tags") else L.t("なし")])
-		rows.append([L.t("プロジェクトID"), d.get("project", L.t("なし"))])
+		rows.append([L.t("プロジェクトID"), L.t("、").join(d.projects) if d.has("projects") else L.t("なし")])
 	var h := 250.0 + rows.size() * 62
 	var p := panel(m, list[0].name if list.size() == 1 else L.t("%d個のプロパティ") % list.size(), Vector2(960, h))
 	for i in rows.size():

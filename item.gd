@@ -74,14 +74,15 @@ func draw_over() -> void:
 	# Project first, then tags, as far as they fit. At the bottom of the picture: the top of a page is its title.
 	var x := 12.0
 	var y := size.y - (40.0 if title == "" else 94.0)
-	var list: Array = ([data.project] if data.has("project") else []) + data.get("tags", [])
+	var projects: Array = data.get("projects", [])
+	var list: Array = projects + data.get("tags", [])
 	for i in list.size():
 		var t := ellipsis(BOLD, str(list[i]), 130, 17)
 		var w := BOLD.get_string_size(t, 0, -1, 17).x + 20
 		if x + w > size.x - 12:
 			break
 		var s := StyleBoxFlat.new()
-		s.bg_color = C.accent if i == 0 and data.has("project") else Color(0.12, 0.12, 0.14, 0.86)
+		s.bg_color = C.accent if i < projects.size() else Color(0.12, 0.12, 0.14, 0.86)
 		s.set_corner_radius_all(14)
 		over.draw_style_box(s, Rect2(x, y, w, 28))
 		over.draw_string(BOLD, Vector2(x + 10, y + 20), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color.WHITE)

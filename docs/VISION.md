@@ -63,15 +63,18 @@ A pocket looks like a folder, but it is really "all data that matches". The orig
 4. **Take out**: remove the attribute in the properties, and it no longer appears in that pocket
 5. **Narrow down**: one piece of data can have several projects or other attributes. Each pocket can be set to OR (any of them match) or AND (all of them match)
 
+#### Decided
+
+- Dropping in something that already has another project **adds** the new one. It does not disappear from its other pocket
+- Taking something out of a pocket **never deletes the original**. Only the attribute goes
+
 #### Still to be decided
 
-- Dropping in something that already has another project: is the new one added, or does it replace the old one?
-- Deleting inside a pocket: does that only remove the attribute, or the original too?
 - Data in places that cannot store attributes, such as a FAT USB stick
 
 #### What exists today
 
-Part of the groundwork is there: files can have tags and a project ID, and the gallery can filter by them. Pockets and free key-value attributes do not exist yet.
+A first prototype is on the files page, under "Pockets". Using projects and tags, it can create, gather, put in, take out, and switch between OR and AND. Free key-value attributes, and data outside the home folder, are not supported yet.
 
 ## Technology
 

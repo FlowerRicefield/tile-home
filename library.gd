@@ -14,6 +14,9 @@ var tab := 0
 var tab_items: Array[Item] = []
 var icons := {}
 var path := ""
+const POCKETS := "pocket:"    # the page with all of them; "pocket:<id>" is one (backend/files.py)
+var pocket := {}              # the open one
+var inside := {}              # a real folder opened from a pocket: {at, back}
 var entries := []             # everything on this page, in display order
 var all := []                 # everything the gallery knows
 var want := {}                # gallery: {text, project, tag, album}, only those that are set
@@ -142,19 +145,33 @@ func pick_tab(i: int) -> void:
 func show_dir(p: String) -> void:
 	ticket += 1
 	var n := ticket
+	if inside.size() and p != inside.at and not p.begins_with(inside.at + "/"):
+		inside = {}
+	if in_pocket(p) and p != path:
+		# It looks through the whole home folder: say so if that takes a moment.
+		m.get_tree().create_timer(0.25).timeout.connect(func():
+			if n == ticket and path != p:
+				m.clear(grid)
+				empty.text = L.t("集めています…")
+				empty.show())
 	m.api(["ls", p], func(d):
 		if n != ticket:
 			return
+		ticket += 1
+		pocket = d.get("pocket", {})
 		if path != p:
 			scroll.scroll_vertical = 0
 			marks.clear()
 		path = p
 		entries = d.get("entries", [])
 		order()
-		fill(L.t("このフォルダーは開けません") if d.has("error") else L.t("このフォルダーは空です")))
+		fill(L.t("このフォルダーは開けません") if d.has("error") else (L.t("まだ空です。ファイルのメニューから「ポケットに入れる」を選んでください") if in_pocket(p) else L.t("このフォルダーは空です"))))
+
+func in_pocket(p: String) -> bool:
+	return p.begins_with(POCKETS) and p != POCKETS
 
 func order() -> void:
-	if newest:
+	if newest and path != POCKETS:
 		entries.sort_custom(func(a, b): return a.mtime > b.mtime)
 
 func load_photos() -> void:
@@ -182,14 +199,14 @@ func show_album() -> void:
 	fill(L.t("見つかりませんでした") if want.size() else L.t("まだ何もありません"))
 
 func wanted(e: Dictionary) -> bool:
-	if want.has("project") and e.get("project", "") != want.project:
+	if want.has("project") and not want.project in e.get("projects", []):
 		return false
 	if want.has("tag") and not want.tag in e.get("tags", []):
 		return false
 	if want.has("album") and e.album != want.album:
 		return false
 	# Every word has to turn up somewhere: name, folder, project or a tag.
-	var hay := " ".join([e.name, e.album, e.get("project", "")] + e.get("tags", [])).to_lower()
+	var hay := " ".join([e.name, e.album] + e.get("projects", []) + e.get("tags", [])).to_lower()
 	for w in want.get("text", "").to_lower().replace("　", " ").split(" ", false):
 		if not w in hay:
 			return false
@@ -270,6 +287,13 @@ func more_if_needed() -> void:
 
 func press(i: int) -> void:
 	var e: Dictionary = entries[i]
+	if path == POCKETS and not photos:
+		if e.kind == "new":
+			edit_pocket({}, func(d): show_dir(d.path))
+		else:
+			keep = ""
+			show_dir(e.id)
+		return
 	if m.shift and marks.size():
 		for k in range(mini(i, mark_from), maxi(i, mark_from) + 1):
 			marks[entries[k].id] = true
@@ -280,6 +304,8 @@ func press(i: int) -> void:
 		return
 	if e.kind == "folder":
 		keep = ""
+		if in_pocket(path):
+			inside = {at = e.id, back = path}
 		show_dir(e.id)
 	elif e.kind == "image":
 		open_viewer(i)
@@ -301,7 +327,12 @@ func up() -> bool:
 	if photos or tab >= tabs.size() or path == tabs[tab].path or path == "/" or path == "":
 		return false
 	keep = path
-	show_dir(path.get_base_dir())
+	if in_pocket(path):
+		show_dir(POCKETS)
+	elif inside.get("at", "") == path:
+		show_dir(inside.back)
+	else:
+		show_dir(path.get_base_dir())
 	return true
 
 func title() -> String:
@@ -313,7 +344,11 @@ func title() -> String:
 			if want.has(k):
 				w.append(("#" if k == "tag" else "") + want[k])
 		return "  ›  ".join([L.t("ギャラリー")] + w)
-	if tab < tabs.size() and path != tabs[tab].path:
+	if in_pocket(path):
+		return "  ›  ".join([L.t("ポケット"), pocket.get("name", "")])
+	if inside.size():
+		return "  ›  ".join([L.t("ポケット")] + Array(path.trim_prefix(inside.at.get_base_dir() + "/").split("/")).slice(-2))
+	if tab < tabs.size() and path != tabs[tab].path and path != POCKETS:
 		return L.t("ファイル") + "  ›  " + "  ›  ".join(Array(path.trim_prefix(tabs[tab].path).trim_prefix("/").split("/")).slice(-2))
 	return L.t("ファイル")
 
@@ -327,6 +362,8 @@ func toggle_order() -> void:
 # --- choosing several
 
 func mark(i: int) -> void:
+	if path == POCKETS and not photos:
+		return
 	var id: String = entries[i].id
 	if marks.has(id):
 		marks.erase(id)
@@ -336,6 +373,8 @@ func mark(i: int) -> void:
 	show_marks()
 
 func mark_all() -> void:
+	if path == POCKETS and not photos:
+		return
 	for e in entries:
 		marks[e.id] = true
 	show_marks()
@@ -363,6 +402,8 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		if not e.pressed:
 			drop_band()
+		elif path == POCKETS and not photos:
+			return
 		elif absf(e.position.y - scroll.get_global_rect().get_center().y) < scroll.size.y / 2 and e.position.x < scroll.get_global_rect().end.x - 24:
 			# From the margins beside the list as well.
 			band_at = in_list(e.position)
@@ -423,6 +464,16 @@ func drop_band() -> void:
 # --- the menu
 
 func menu(e: Dictionary) -> void:
+	if e.kind == "new":
+		press(entries.find(e))
+	elif e.kind == "pocket":
+		m.dialog(e.name, [[L.t("開く"), func(): show_dir(e.id), false], [L.t("ポケットの設定"), edit_pocket.bind(e), false],
+			[L.t("ポケットをなくす"), drop_pocket.bind(e), false], [L.t("閉じる"), Callable(), false]])
+	else:
+		file_menu(e)
+
+func file_menu(e: Dictionary) -> void:
+	var held := in_pocket(path) and not photos
 	var list := chosen(e)
 	var one := list.size() == 1
 	var ids := list.map(func(x): return x.id)
@@ -431,7 +482,9 @@ func menu(e: Dictionary) -> void:
 		b.append([L.t("スマホに送る"), share.bind(list), false])
 		if one:
 			b.append([L.t("アプリで開く"), func(): m.open_file(e), false])
-	if photos:
+	if held:
+		b.append([L.t("ポケットから外す"), take_out.bind(list), false])
+	if photos or held:
 		if one:
 			b.append([L.t("入っているフォルダーを見る"), func(): m.lib.files.reveal(e.id), false])
 		b.append([L.t("コピー"), take.bind("copy", list), false])
@@ -445,18 +498,76 @@ func menu(e: Dictionary) -> void:
 	else:
 		b.append([L.t("まとめて名前を変える"), func(): Forms.rename(m, list, func(p): work(ids, "rename", {pairs = p})), false])
 	b.append([L.t("タグとプロジェクト"), tag.bind(list), false])
-	if not targets(list).is_empty():
+	if not held:
+		b.append([L.t("ポケットに入れる"), choose_pocket.bind(ids), false])
+	if not held and not targets(list).is_empty():
 		b.append([L.t("ほかの形式に変換"), choose_format.bind(list), false])
-	if not photos:
+	if not photos and not held:
 		b.append([L.t("ZIPで圧縮"), func(): m.toast(L.t("圧縮しています…")); work(ids, "zip"), false])
 	b.append([L.t("プロパティ"), func(): m.api(["files", "details", JSON.stringify({paths = ids})], func(d): if d.get("ok", false) and not m.overlay: Forms.details(m, list, d)), false])
 	b.append([L.t("選択をやめる") if marks.has(e.id) else L.t("選択する"), func(): mark(entries.find(e)), false])
-	if not photos:
+	if not photos and not held:
 		b.append([L.t("新しいフォルダーを作る"), new_folder, false])
 	var what := L.t("「%s」") % short(e.name) if one else L.t("%d個") % list.size()
-	b.append([L.t("ごみ箱に入れる"), func(): m.dialog(L.t("%sをごみ箱に入れますか？") % what, [[L.t("やめる"), Callable(), false], [L.t("ごみ箱に入れる"), func(): work(ids, "trash", {}, beside(list)), true]]), true])
+	if held and clip.size():
+		b.append([L.t("ここに入れる（%s）") % short(clip.name), paste, false])
+	if not held:      # in a pocket things are only taken out, never deleted
+		b.append([L.t("ごみ箱に入れる"), func(): m.dialog(L.t("%sをごみ箱に入れますか？") % what, [[L.t("やめる"), Callable(), false], [L.t("ごみ箱に入れる"), func(): work(ids, "trash", {}, beside(list)), true]]), true])
 	b.append([L.t("閉じる"), Callable(), false])
 	m.dialog(e.name if one else L.t("%d個を選択中") % list.size(), b)
+
+func edit_pocket(e: Dictionary, done := Callable()) -> void:
+	m.api(["files", "known", "{}"], func(k):
+		if not m.overlay:
+			Forms.pocket(m, e, k, func(d):
+				m.api(["files", "pocket-save", JSON.stringify(d)], func(r):
+					if not r.get("ok", false):
+						m.toast(r.get("error", L.t("うまくいきませんでした")))
+					elif done.is_valid():
+						done.call(r)
+					else:
+						keep = r.path
+						show_dir(path))))
+
+func drop_pocket(e: Dictionary) -> void:
+	m.dialog(L.t("ポケットをなくしますか？（中のファイルは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("ポケットをなくす"), func():
+		m.api(["files", "pocket-drop", JSON.stringify({id = e.id})], func(r):
+			m.toast(L.t("ポケットをなくしました。ファイルはそのままです") if r.get("ok", false) else r.get("error", L.t("うまくいきませんでした")))
+			show_dir(POCKETS)), false]])
+
+func choose_pocket(ids: Array) -> void:
+	m.api(["ls", POCKETS], func(d):
+		if m.overlay:
+			return
+		var b := []
+		for p in d.get("entries", []):
+			# As many as the window has room for; the rest are on their own page.
+			if p.kind == "pocket" and b.size() < 10:
+				b.append([short(p.name), put.bind(p, ids), false])
+		b.append([L.t("新しいポケット"), edit_pocket.bind({}, func(r):
+			m.api(["ls", r.path], func(n): put(n.get("pocket", {}), ids))), false])
+		b.append([L.t("やめる"), Callable(), false])
+		m.dialog(L.t("どのポケットに入れますか？"), b))
+
+func put(p: Dictionary, ids: Array) -> void:
+	if p.is_empty():
+		return
+	if p.all or p.rules.size() == 1:
+		work(ids, "put", {id = p.id})
+		return
+	# Any of several will do, so only the user knows which one this is.
+	var b := []
+	for r in p.rules.slice(0, 11):
+		b.append([(L.t("プロジェクト") if r[0] == "project" else L.t("タグ")) + ": " + short(r[1]), work.bind(ids, "put", {id = p.id, rule = r}), false])
+	b.append([L.t("やめる"), Callable(), false])
+	m.dialog(L.t("どれを付けますか？"), b)
+
+func take_out(list: Array) -> void:
+	var go := work.bind(list.map(func(x): return x.id), "take", {id = path}, beside(list))
+	if list.any(func(x): return x.kind == "folder"):
+		m.dialog(L.t("フォルダーの中身からも外しますか？（ファイルは残ります）"), [[L.t("やめる"), Callable(), false], [L.t("ポケットから外す"), go, false]])
+	else:
+		go.call()
 
 func tag(list: Array) -> void:
 	m.api(["files", "known", "{}"], func(k):
@@ -492,7 +603,7 @@ func share_current() -> void:
 		m.toast(L.t("送るファイルを選んでください"))
 
 func share(e: Array) -> void:
-	if e.any(func(x): return x.kind == "folder"):
+	if e.any(func(x): return x.kind in ["folder", "pocket", "new"]):
 		m.toast(L.t("フォルダーは送れません。中のファイルを選んでください"))
 		return
 	m.dialog(L.t("スマホを探しています…"), [[L.t("やめる"), Callable(), false]])
@@ -550,12 +661,19 @@ func pair(e: Array, p: Dictionary) -> void:
 
 func page_menu() -> void:
 	# For an empty folder, where there is nothing to open a menu on.
+	if path == POCKETS:
+		return
 	var b := []
-	if clip.size():
-		b.append([L.t("ここに貼り付ける（%s）") % short(clip.name), paste, false])
-	b.append([L.t("新しいフォルダーを作る"), new_folder, false])
+	if in_pocket(path):
+		if clip.size():
+			b.append([L.t("ここに入れる（%s）") % short(clip.name), paste, false])
+		b.append([L.t("ポケットの設定"), edit_pocket.bind(pocket), false])
+	else:
+		if clip.size():
+			b.append([L.t("ここに貼り付ける（%s）") % short(clip.name), paste, false])
+		b.append([L.t("新しいフォルダーを作る"), new_folder, false])
 	b.append([L.t("閉じる"), Callable(), false])
-	m.dialog(path.get_file(), b)
+	m.dialog(pocket.get("name", "") if in_pocket(path) else path.get_file(), b)
 
 func short(s: String) -> String:
 	return s if s.length() < 16 else s.left(14) + "…"
@@ -589,6 +707,9 @@ func paste() -> void:
 	var c := clip
 	if c.op == "move":
 		clip = {}
+	if in_pocket(path):
+		put(pocket, c.paths)
+		return
 	m.toast(L.t("貼り付けています…"))
 	work(c.paths, c.op, {to = path})
 
@@ -606,9 +727,9 @@ func call_files(args: Array, op: String, focus: String) -> void:
 		if not d.get("ok", false):
 			m.toast(d.get("error", L.t("うまくいきませんでした")))
 			return
-		var t: String = {trash = L.t("ごみ箱に入れました"), rename = L.t("名前を変えました"), mkdir = L.t("フォルダーを作りました"), copy = L.t("コピーしました"), move = L.t("移動しました"), zip = L.t("ZIPにまとめました"), convert = L.t("変換しました"), label = L.t("タグを保存しました")}[op]
+		var t: String = {trash = L.t("ごみ箱に入れました"), rename = L.t("名前を変えました"), mkdir = L.t("フォルダーを作りました"), copy = L.t("コピーしました"), move = L.t("移動しました"), zip = L.t("ZIPにまとめました"), convert = L.t("変換しました"), label = L.t("タグを保存しました"), put = L.t("ポケットに入れました"), take = L.t("ポケットから外しました。ファイルは元の場所にあります")}[op]
 		if int(d.get("count", 1)) > 1:
-			t = {trash = L.t("%d個をごみ箱に入れました"), rename = L.t("%d個の名前を変えました"), mkdir = L.t("%d個のフォルダーを作りました"), copy = L.t("%d個をコピーしました"), move = L.t("%d個を移動しました"), zip = L.t("%d個をZIPにまとめました"), convert = L.t("%d個を変換しました"), label = L.t("%d個のタグを保存しました")}[op] % d.count
+			t = {trash = L.t("%d個をごみ箱に入れました"), rename = L.t("%d個の名前を変えました"), mkdir = L.t("%d個のフォルダーを作りました"), copy = L.t("%d個をコピーしました"), move = L.t("%d個を移動しました"), zip = L.t("%d個をZIPにまとめました"), convert = L.t("%d個を変換しました"), label = L.t("%d個のタグを保存しました"), put = L.t("%d個をポケットに入れました"), take = L.t("%d個をポケットから外しました。ファイルは元の場所にあります")}[op] % d.count
 		if int(d.get("failed", 0)) > 0:
 			t += L.t("（%d個はできませんでした）") % d.failed
 		m.toast(t)
@@ -633,6 +754,7 @@ func reveal(p: String) -> void:
 				tab = i
 		mark_tab()
 		path = p.get_base_dir()
+		inside = {}
 		m.go("files")
 		keep = p
 	if tabs.size():

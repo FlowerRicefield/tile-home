@@ -22,6 +22,7 @@ ICONS = {
     "archive": ["application-zip", "package-x-generic"], "code": ["text-x-script", "text-x-generic"],
     "doc": ["x-office-document"], "sheet": ["x-office-spreadsheet"], "slides": ["x-office-presentation"],
     "note": ["text-x-markdown", "text-markdown", "text-x-generic"], "model": ["application-x-blender", "package-x-generic"],
+    "pocket": ["folder-bookmark", "folder-favorites", "folder"], "new": ["folder-new", "list-add", "folder"],
     "app": ["application-x-executable"], "other": ["unknown", "application-octet-stream", "text-x-generic"],
 }
 EXT = {
@@ -61,10 +62,11 @@ def places():
     res = [(lang.t("ダウンロード"), user_dir("DOWNLOAD", lang.t("ダウンロード"))), (lang.t("ドキュメント"), user_dir("DOCUMENTS", lang.t("ドキュメント"))),
            (lang.t("画像"), user_dir("PICTURES", lang.t("画像"))), (lang.t("ビデオ"), user_dir("VIDEOS", lang.t("ビデオ"))),
            (lang.t("音楽"), user_dir("MUSIC", lang.t("音楽"))), (lang.t("デスクトップ"), user_dir("DESKTOP", lang.t("デスクトップ"))), (lang.t("ホーム"), HOME)]
+    res.append((lang.t("ポケット"), POCKETS))
     media = os.path.join("/run/media", os.environ.get("USER", ""))
     if os.path.isdir(media):
         res += [(n, os.path.join(media, n)) for n in sorted(os.listdir(media))]
-    return [{"name": n, "path": p} for n, p in res if os.path.isdir(p)]
+    return [{"name": n, "path": p} for n, p in res if p == POCKETS or os.path.isdir(p)]
 
 
 # Tags and project live on the file itself, so they follow it when it is renamed or moved.
@@ -85,10 +87,15 @@ def labels(path):
     tags = [t.strip() for t in attr(path, TAGS).split(",") if t.strip()]
     if tags:
         res["tags"] = tags
-    project = attr(path, PROJECT)
-    if project:
-        res["project"] = project
+    projects = [p.strip() for p in attr(path, PROJECT).split("\n") if p.strip()]      # one to a line
+    if projects:
+        res["projects"] = projects
     return res
+
+
+def split_list(s):
+    """What was typed in one box: separated by commas of either sort."""
+    return list(dict.fromkeys(x for x in (y.strip().lstrip("#").strip() for y in re.split("[、,，\n]", s)) if x))
 
 
 def known():
@@ -121,28 +128,32 @@ def inside(folder):
 def label(paths, add, remove, project, deep=False):
     """project None: leave as it is. deep: what is in the folders too."""
     every = list(dict.fromkeys([*paths, *(q for p in paths if deep and os.path.isdir(p) and not os.path.islink(p) for q in inside(p))]))
+    projects = None if project is None else split_list(project)
     done, error = [], None
     for p in every:
         try:
             tags = [t for t in labels(p).get("tags", []) if t not in remove]
             set_attr(p, TAGS, ",".join(tags + [t for t in add if t not in tags]))
-            if project is not None:
-                set_attr(p, PROJECT, project)
+            if projects is not None:
+                set_attr(p, PROJECT, "\n".join(projects))
             done.append(p)
         except OSError as e:
             error = error or e
     if not done and error:
         raise error
+    remember(done, add, projects or [])
+    return {"ok": True, "count": len(done), "failed": len(every) - len(done)}
+
+
+def remember(done, tags, projects):
     k = known()
-    k["tags"] = (add + [t for t in k["tags"] if t not in add])[:200]
-    if project:
-        k["projects"] = ([project] + [x for x in k["projects"] if x != project])[:200]
+    k["tags"] = (tags + [t for t in k["tags"] if t not in tags])[:200]
+    k["projects"] = (projects + [x for x in k["projects"] if x not in projects])[:200]
     # For the gallery. A file moved by another program is found again when it gets its next tag.
     mine = [p for p in done if kind_of(p) in GROUPS and os.path.isfile(p) and labels(p)]
     was = set(done)
     k["files"] = (mine + [p for p in k["files"] if p not in was and os.path.isfile(p)])[:20000]
     keep_known(k)
-    return {"ok": True, "count": len(done), "failed": len(every) - len(done)}
 
 
 def follow(old, new):
@@ -155,10 +166,136 @@ def follow(old, new):
 
 
 def keep_known(k):
-    os.makedirs(os.path.dirname(KNOWN), exist_ok=True)
-    with open(KNOWN + ".new", "w") as f:
-        json.dump(k, f, ensure_ascii=False)
-    os.replace(KNOWN + ".new", KNOWN)
+    keep_json(KNOWN, k)
+
+
+def keep_json(path, data):
+    """The old file stays whole until the new one is written."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        json.dump(data, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+
+
+# Pockets: a name and the attributes that what is in it has. Nothing is ever stored in one. The files stay
+# where they are, and each look goes through the home folder afresh, so there is no index that could be wrong.
+POCKETS = "pocket:"
+POCKET_FILE = os.path.join(HOME, ".config", "tile-home", "pockets.json")
+
+
+def pockets():
+    try:
+        with open(POCKET_FILE) as f:
+            return [p for p in json.load(f) if p["id"] and p["rules"]]
+    except FileNotFoundError:
+        return []
+    except (ValueError, KeyError, TypeError):
+        os.replace(POCKET_FILE, POCKET_FILE + ".broken")       # kept, not written over
+        return []
+
+
+def pocket_of(ident):
+    p = next((p for p in pockets() if p["id"] == ident.removeprefix(POCKETS)), None)
+    if not p:
+        raise FileNotFoundError(errno.ENOENT, ident)
+    return p
+
+
+def pocket_entry(p):
+    side = lambda key: [v for k, v in p["rules"] if k == key]
+    res = {"id": POCKETS + p["id"], "name": p["name"], "kind": "pocket", "size": 0, "mtime": p["made"], "rules": p["rules"], "all": p["all"]}
+    return {**res, **{k: v for k, v in (("projects", side("project")), ("tags", side("tag"))) if v}}
+
+
+def pocket_save(ident, name, projects, tags, every):
+    rules = [["project", v] for v in split_list(projects)] + [["tag", v] for v in split_list(tags)]
+    if not rules:
+        return {"ok": False, "error": lang.t("プロジェクトかタグを1つ以上入れてください")}
+    ps = pockets()
+    old = next((p for p in ps if p["id"] == ident.removeprefix(POCKETS)), None)
+    new = {"id": old["id"] if old else format(time.time_ns(), "x"), "name": name.strip() or rules[0][1], "rules": rules,
+           "all": bool(every), "made": old["made"] if old else int(time.time())}
+    keep_json(POCKET_FILE, [new if p is old else p for p in ps] if old else ps + [new])
+    remember([], [v for k, v in rules if k == "tag"], [v for k, v in rules if k == "project"])
+    return {"ok": True, "path": POCKETS + new["id"]}
+
+
+def pocket_drop(ident):
+    keep_json(POCKET_FILE, [p for p in pockets() if p["id"] != ident.removeprefix(POCKETS)])
+    return {"ok": True}
+
+
+def has(have, rule):
+    return rule[1] in have.get("projects" if rule[0] == "project" else "tags", [])
+
+
+def fits(have, p):
+    return bool(have) and (all if p["all"] else any)(has(have, r) for r in p["rules"])
+
+
+def gather(p):
+    """All that fits. What lies in a folder that fits comes along with it, instead of beside it."""
+    res, todo = [], [HOME]
+    while todo:
+        try:
+            it = os.scandir(todo.pop())
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.name.startswith(".") or e.is_symlink():
+                        continue
+                    if fits(labels(e.path), p):
+                        res.append(entry(e))
+                    elif e.is_dir() and e.name not in ("node_modules", "__pycache__"):
+                        todo.append(e.path)
+                except OSError:
+                    continue
+    return [x for x in res if x]
+
+
+def attributes(paths, add, remove):
+    """Rules put on or taken off; everything else a file has stays as it is."""
+    done, error = [], None
+    for p in paths:
+        try:
+            have = labels(p)
+            for key, field, name, sep in (("project", "projects", PROJECT, "\n"), ("tag", "tags", TAGS, ",")):
+                was = have.get(field, [])
+                now = [v for v in was if [key, v] not in remove]
+                now += [v for k, v in add if k == key and v not in now]
+                if now != was:
+                    set_attr(p, name, sep.join(now))
+            done.append(p)
+        except OSError as e:
+            error = error or e
+    if not done and error:
+        raise error
+    remember(done, [v for k, v in add if k == "tag"], [v for k, v in add if k == "project"])
+    return {"ok": True, "count": len(done), "failed": len(paths) - len(done)}
+
+
+def pocket_put(ident, paths, rule=None):
+    """rule: which one to add, for a pocket where any of several will do."""
+    p = pocket_of(ident)
+    todo = [x for x in paths if not fits(labels(x), p)]
+    if not todo:
+        return {"ok": True, "count": len(paths), "failed": 0}
+    r = attributes(todo, p["rules"] if p["all"] else [rule if rule in p["rules"] else p["rules"][0]], [])
+    return {**r, "count": len(paths) - r["failed"]}
+
+
+def pocket_take(ident, paths):
+    """Out of the pocket, never off the disk. A folder's contents go with it, or they would turn up one by one."""
+    p = pocket_of(ident)
+    failed = 0
+    for x in paths:
+        every = [x] + ([q for q in inside(x) if any(has(labels(q), r) for r in p["rules"])] if os.path.isdir(x) else [])
+        failed += attributes(every, [], p["rules"])["failed"] > 0
+    return {"ok": True, "count": len(paths) - failed, "failed": failed}
 
 
 def rename_many(pairs):
@@ -336,6 +473,14 @@ def many(op, a):
             return label(a["paths"], a["add"], a["remove"], a["project"], a.get("deep", False))
         if op == "known":
             return known()
+        if op == "pocket-save":
+            return pocket_save(a["id"], a["name"], a["projects"], a["tags"], a["all"])
+        if op == "pocket-drop":
+            return pocket_drop(a["id"])
+        if op == "put":
+            return pocket_put(a["id"], a["paths"], a.get("rule"))
+        if op == "take":
+            return pocket_take(a["id"], a["paths"])
         # trash, copy, move: one after the other; the first problem is reported
         done, error, path = 0, "", ""
         for p in a["paths"]:
@@ -367,14 +512,24 @@ def entry(e):
 
 
 def listing(path):
+    extra = {}
     try:
-        with os.scandir(path) as it:
-            res = [x for x in (entry(e) for e in it if not e.name.startswith(".")) if x]
+        if path == POCKETS:
+            res = [pocket_entry(p) for p in pockets()]
+        elif path.startswith(POCKETS):
+            p = pocket_of(path)
+            extra = {"pocket": pocket_entry(p)}
+            res = gather(p)
+        else:
+            with os.scandir(path) as it:
+                res = [x for x in (entry(e) for e in it if not e.name.startswith(".")) if x]
     except OSError as e:
         return {"path": path, "entries": [], "error": e.strerror}
     natural = lambda x: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", x["name"].lower())]
     res.sort(key=lambda x: (x["kind"] != "folder", [(isinstance(t, str), t) for t in natural(x)]))
-    return {"path": path, "entries": res}
+    if path == POCKETS:
+        res.append({"id": POCKETS + "new", "name": lang.t("新しいポケット"), "kind": "new", "size": 0, "mtime": 0})
+    return {"path": path, "entries": res, **extra}
 
 
 GROUPS = {"image": "image", "video": "video", "audio": "audio", "model": "model",
