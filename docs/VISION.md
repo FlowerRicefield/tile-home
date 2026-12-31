@@ -67,14 +67,11 @@ A pocket looks like a folder, but it is really "all data that matches". The orig
 
 - Dropping in something that already has another project **adds** the new one. It does not disappear from its other pocket
 - Taking something out of a pocket **never deletes the original**. Only the attribute goes
-
-#### Still to be decided
-
-- Data in places that cannot store attributes, such as a FAT USB stick
+- Data in places that cannot store attributes, such as a FAT USB stick, **cannot go into a pocket, and Tile Home says so**. It also says when a move or copy loses them
 
 #### What exists today
 
-A first prototype is on the files page, under "Pockets". Using projects and tags, it can create, gather, put in, take out, and switch between OR and AND. Free key-value attributes, and data outside the home folder, are not supported yet.
+A first prototype is on the files page, under "Pockets". Using projects, tags and free key-value attributes, it can create, gather, put in, take out, and switch between OR and AND. It also gathers from connected drives.
 
 ## Technology
 
