@@ -438,5 +438,18 @@
 "暗い画面": "Dark screen",
 "オン": "On",
 "オフ": "Off",
-"設定を%d個変えました": "%d settings changed"
+"設定を%d個変えました": "%d settings changed",
+"省電力": "Power saver",
+"バランス": "Balanced",
+"高パフォーマンス": "Performance",
+"タッチパッド: オン": "Touchpad: on",
+"タッチパッド: オフ": "Touchpad: off",
+"Wi-Fi: オン": "Wi-Fi: on",
+"Wi-Fi: オフ": "Wi-Fi: off",
+"Bluetooth: オン": "Bluetooth: on",
+"Bluetooth: オフ": "Bluetooth: off",
+"モバイル通信: オン": "Mobile data: on",
+"モバイル通信: オフ": "Mobile data: off",
+"画面のキーボード: オン": "On-screen keyboard: on",
+"画面のキーボード: オフ": "On-screen keyboard: off"
 }

@@ -1,0 +1,1 @@
+export TILE_HOME_ALONE=2

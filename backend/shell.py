@@ -47,6 +47,7 @@ import health
 import lang
 import look
 import pad
+import standin
 import status
 import supers
 import ring
@@ -439,7 +440,7 @@ class Shell(dbus.service.Object):
 
 
 class Center(dbus.service.Object):
-    """Receives a copy of every notification; Plasma stays the notification service."""
+    """Receives a copy of every notification. The service itself is Plasma, or standin.py where that is not running."""
 
     def __init__(self, bus):
         super().__init__(bus, "/NotificationWatcher")
@@ -475,13 +476,23 @@ class Center(dbus.service.Object):
         shell.show(t="gone", id=int(nid))
 
     def arrived(self, n):
-        self.past = [n] + [o for o in self.past if o["id"] != n["id"]][:19]
+        every = [n] + [o for o in self.past if o["id"] != n["id"]]
+        self.past = every[:20]
+        for o in every[20:]:
+            server.gone(o["id"], standin.EXPIRED)
         quiet = (self.dnd or pads.game or not n["popup"]) and not n["urgent"]
         if shell.away or quiet:
             return
         shell.show(**n, dark=dark())
         if not pads.game:
             pads.buzz("note")
+
+    def stale(self, nid, drop):
+        """Its app no longer waits for an answer: only its text is kept, or nothing."""
+        self.past = [o for o in self.past if o["id"] != nid or not drop]
+        for o in self.past:
+            if o["id"] == nid:
+                o["default"], o["actions"] = False, []
 
     def do(self, what, arg):
         if what == "dnd":
@@ -492,6 +503,8 @@ class Center(dbus.service.Object):
                 os.remove(self.flag)
             return
         if what == "noteclear":
+            for o in self.past:
+                server.gone(o["id"], standin.DISMISSED)
             self.past.clear()
             return
         nid = int(what.split(":")[1])
@@ -843,6 +856,7 @@ alone()
 pads = pad.Pads(pad_event)
 shell = Shell(bus)
 center = Center(bus)
+server = standin.Server(bus, center, after)
 superkeys = supers.Supers(bus)
 
 @CB
@@ -850,9 +864,14 @@ def beat(_):
     # Answer the pending call before D-Bus times it out; the script then asks again.
     shell.flush(force=True)
     shell.flush_show(force=True)
+    try:
+        stand_in.tick()
+    except dbus.DBusException as e:
+        print("standin:", e.get_dbus_name(), file=sys.stderr, flush=True)
     return 1
 
 
+stand_in = standin.StandIn(bus, server, lambda *a: idle(lambda: center.osd(a[0], a[1], a[2], a[3])), after, float(os.environ.get("TILE_HOME_ALONE", "20")))
 glib.g_timeout_add(10000, beat, None)
 for extra in ("tile-home-keys", "tile-home-osk", "tile-home-float", "tile-home-quick", "tile-home-osd"):
     scripting().unloadScript(extra)

@@ -33,6 +33,7 @@ v key+125 key+18 key-18 key-125 wait:2.5; grep -aoE 'PAGE [a-z]+' $T/$S-app.log 
 echo "--- an app in the frame"
 kwrite > /dev/null 2>&1 & sleep 6; v shot:$T/$S-app.png; grep -aoE 'PAGE [a-z]+' $T/$S-app.log | tail -1
 echo "--- a notification"
+for i in $(seq 40); do [ $(own org.freedesktop.Notifications) = yes ] && break; sleep 1; done; echo "taken by: $(busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications GetServerInformation)"
 timeout 8 busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications Notify 'susssasa{sv}i' test 0 "" "Hello" "from an app" 0 0 5000; echo "answer: $?"; sleep 1.5; v shot:$T/$S-note.png
 echo "--- volume key"
 vol(){ wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>&1 | head -1; }; echo "before: $(vol)"; v key+114 key-114 wait:1 shot:$T/$S-volume.png; echo "after volume down: $(vol)"
