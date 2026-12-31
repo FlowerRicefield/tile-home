@@ -20,7 +20,8 @@ QtObject {
     property real wheeled: 0
     property var slide: null
     property var smearing: null
-    property Component rowC: Component { Item { property bool dead: false } }
+    // It needs a size: from an item without one ShaderEffectSource takes an empty picture, and the tiles vanish while they scroll.
+    property Component rowC: Component { Item { property bool dead: false; width: Math.max(1, h.tiles.length * (h.side + 30) + h.apart); height: h.side } }
     property Component lineC: Component { Rectangle { property bool dead: false; width: 4; height: 200; color: h.m.col.line } }
     property Component blurC: Component { Item {
         id: b
