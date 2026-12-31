@@ -413,5 +413,6 @@
 "ごみ箱に入れられませんでした": "Could not move it to the trash",
 "画面を出せないアプリです": "This app has no window to show",
 "ほかの操作（%s）": "More (%s)",
-"%d個を元に戻しました": "%d items put back"
+"%d個を元に戻しました": "%d items put back",
+"ポケットに落とすと入ります。ファイルは元の場所のままです": "Drop on a pocket to put it in. The file stays where it is"
 }

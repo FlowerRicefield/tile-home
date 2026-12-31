@@ -211,9 +211,11 @@ func on_shell(e: Dictionary) -> void:
 		"home":
 			if m.page == "stage":
 				m.stage.leave_stage(e.get("closed", false))
+			m.take_in()
 		"chosen":
 			# Tile Home got the focus while an app shows: Alt+Tab, or only a click on the bar.
 			if m.page == "stage" and m.opened != "" and Time.get_ticks_msec() - m.clicked_at > 500:
+				m.chosen_from = {id = m.stage.stage_id, at = Time.get_ticks_msec()}
 				cmd("page:" + m.opened)
 		"again":
 			m.home_key()

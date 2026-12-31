@@ -29,6 +29,10 @@ var mark_from := 0            # where Shift+click counts from
 var band: Panel               # the rectangle being drawn with the mouse
 var band_at := Vector2.INF    # where it began, in the list; INF while no button is down
 var band_kept := {}           # chosen before it began
+var grab: Grab
+var grab_at := Vector2.INF    # where a file was pressed; INF while none is
+var grab_item: Item
+var guest := {}               # {back}: files came from this app window, which is shown again afterwards
 var ticket := 0               # stale listings are dropped
 var keep := ""                # entry to focus after the next listing
 var viewer: Item
@@ -37,6 +41,7 @@ var view_pics: Array[Control] = []
 
 func _init(main, is_photos: bool, page: Control) -> void:
 	m = main
+	grab = Grab.new(main, self)
 	photos = is_photos
 	root = page
 	tab_box = HBoxContainer.new()
@@ -395,13 +400,42 @@ func chosen(e: Dictionary) -> Array:
 func in_list(p: Vector2) -> Vector2:
 	return p - scroll.global_position + Vector2(0, scroll.scroll_vertical)
 
+func file_at(p: Vector2) -> Item:
+	if scroll.get_global_rect().has_point(p):
+		for it in grid.get_children():
+			if it.get_global_rect().has_point(p):
+				return it
+	return null
+
 func _input(e: InputEvent) -> void:
 	if m.lib.get(m.page) != self or m.overlay:
 		drop_band()
+		let_go()
+		return
+	if grab.list.size() and e is InputEventKey:
+		if e.pressed and e.keycode == KEY_ESCAPE:
+			let_go()
+		m.get_viewport().set_input_as_handled()       # one thing at a time
+		return
+	if grab_at != Vector2.INF and e is InputEventMouseMotion:
+		if not e.button_mask & MOUSE_BUTTON_MASK_LEFT or not is_instance_valid(grab_item):
+			let_go()
+		elif grab.list.size():
+			grab.move(e.position)
+		elif e.position.distance_to(grab_at) > 14:
+			grab.start(grab_item.data, grab_item)
 		return
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		var on := file_at(e.position) if e.pressed and path != POCKETS or e.pressed and photos else null
 		if not e.pressed:
 			drop_band()
+			if grab.list.size():
+				grab.release(e.position)
+			let_go()
+		elif on and not e.ctrl_pressed and not e.shift_pressed:
+			# On a file: it is picked up. Beside one: a rectangle.
+			grab_at = e.position
+			grab_item = on
 		elif path == POCKETS and not photos:
 			return
 		elif absf(e.position.y - scroll.get_global_rect().get_center().y) < scroll.size.y / 2 and e.position.x < scroll.get_global_rect().end.x - 24:
@@ -416,6 +450,11 @@ func _input(e: InputEvent) -> void:
 	elif e is InputEventKey and e.pressed and e.keycode == KEY_A and e.ctrl_pressed and entries.size():
 		mark_all()
 		m.get_viewport().set_input_as_handled()
+
+func let_go() -> void:
+	grab_at = Vector2.INF
+	grab_item = null
+	grab.stop()
 
 func pull_band() -> void:
 	if not band:
@@ -544,7 +583,8 @@ func drop_pocket(e: Dictionary) -> void:
 			m.toast(L.t("ポケットを消しました。ファイルはそのままです") if r.get("ok", false) else r.get("error", L.t("うまくいきませんでした。もう一度試してください")), "done" if r.get("ok", false) else "error")
 			show_dir(POCKETS)), false]])
 
-func choose_pocket(ids: Array) -> void:
+func choose_pocket(ids: Array, from := {}) -> void:
+	guest = from
 	m.api(["ls", POCKETS], func(d):
 		if m.overlay:
 			return
@@ -553,10 +593,14 @@ func choose_pocket(ids: Array) -> void:
 			# As many as the window has room for; the rest are on their own page.
 			if p.kind == "pocket" and b.size() < 10:
 				b.append([short(p.name), put.bind(p, ids), false])
-		b.append([L.t("新しいポケット"), edit_pocket.bind({}, func(r):
-			m.api(["ls", r.path], func(n): put(n.get("pocket", {}), ids))), false])
-		b.append([L.t("やめる"), Callable(), false])
-		m.dialog(L.t("どのポケットに入れますか？"), b))
+		b.append([L.t("新しいポケット"), new_pocket.bind(ids), false])
+		b.append([L.t("やめる"), see_off, false])
+		m.dialog(L.t("どのポケットに入れますか？"), b)
+		m.overlay.set_meta("cancel", see_off))
+
+func new_pocket(ids: Array) -> void:
+	edit_pocket({}, func(r):
+		m.api(["ls", r.path], func(n): put(n.get("pocket", {}), ids)))
 
 func put(p: Dictionary, ids: Array) -> void:
 	if p.is_empty():
@@ -568,8 +612,19 @@ func put(p: Dictionary, ids: Array) -> void:
 	var b := []
 	for r in p.rules.slice(0, 11):
 		b.append([(L.t("プロジェクト") if r[0] == "project" else L.t("タグ")) + ": " + short(r[1]), work.bind(ids, "put", {id = p.id, rule = r}), false])
-	b.append([L.t("やめる"), Callable(), false])
+	b.append([L.t("やめる"), see_off, false])
 	m.dialog(L.t("どれを付けますか？"), b)
+	m.overlay.set_meta("cancel", see_off)
+
+func see_off(told := "") -> void:
+	# Files dropped by an app: back to that app, which the message has to lie above.
+	if guest.is_empty():
+		return
+	var id: String = guest.back
+	guest = {}
+	if told != "":
+		m.link.cmd("tell:" + told)
+	m.switch_to(id)
 
 func take_out(list: Array) -> void:
 	work(list.map(func(x): return x.id), "take", {id = path}, beside(list))
@@ -754,11 +809,17 @@ func paste_outside() -> void:
 			paste()               # our own, which may also be a move
 		elif found.is_empty():
 			m.toast(L.t("コピーしたファイルがありません"), "note")
-		elif in_pocket(path):
-			put(pocket, found)
 		else:
-			m.toast(L.t("貼り付けています…"), "busy")
-			work(found, "copy", {to = path}))
+			arrive(found))
+
+func arrive(found: Array) -> void:
+	# From another app, onto the open page.
+	guest = {}
+	if in_pocket(path):
+		put(pocket, found)
+	else:
+		m.toast(L.t("貼り付けています…"), "busy")
+		work(found, "copy", {to = path})
 
 func new_folder() -> void:
 	m.ask(L.t("フォルダーの名前"), L.t("新しいフォルダー"), func(t): call_files(["file", "mkdir", path, t], "mkdir", ""), true)
@@ -783,8 +844,11 @@ func call_files(args: Array, op: String, focus: String) -> void:
 		var way: Array = d.get("undo", [])
 		if way.size() and op == "trash":
 			back = call_files.bind(["files", "restore", JSON.stringify({pairs = way})], "restore", "")
-		elif way.size() and op == "take":
+		elif way.size() and op in ["take", "put"]:
 			back = call_files.bind(["files", "relabel", JSON.stringify({was = way})], "relabel", way[0][0])
+		if op == "put" and guest.size():
+			see_off(t)
+			return
 		m.toast(t, "note" if int(d.get("failed", 0)) > 0 else "done", back)
 		if op != "label":
 			marks.clear()
@@ -793,7 +857,7 @@ func call_files(args: Array, op: String, focus: String) -> void:
 		if photos:
 			keep = focus
 			load_photos()
-		elif path == here:
+		elif path == here and m.lib.get(m.page) == self:
 			keep = d.get("path", "") if d.get("path", "") != "" else focus
 			show_dir(path))
 

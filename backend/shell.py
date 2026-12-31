@@ -106,6 +106,9 @@ class Shell(dbus.service.Object):
         if cmd == "look":
             repaint()
             return
+        if cmd.startswith("tell:"):        # a message while an app is in front
+            shell.show(t="osd", icon="info", text=cmd[5:], value=-1, top=100, ms=3500, dark=dark())
+            return
         if cmd == "status":
             state.ask()
             return

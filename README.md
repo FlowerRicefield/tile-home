@@ -20,7 +20,7 @@ Apps open inside Tile Home and shrink back into their tile, so you never fall ou
 - Two apps side by side, with a divider you can drag
 - Search bar for apps, files and the web (`Super+F`)
 - Files and a gallery, with tags, renaming, converting and previews of pictures, music, documents and 3D models
-- Pockets (prototype): folders that gather files by project or tag, wherever they are stored
+- Pockets (prototype): folders that gather files by project or tag, wherever they are stored. Drag a file onto one, or from another app onto the bar at the bottom
 - Clipboard history and templates (`Super+V`)
 - Its own volume display, notifications, quick settings and settings pages
 - Gamepad: pointer mode, on-screen keyboard, vibration

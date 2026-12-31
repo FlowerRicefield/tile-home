@@ -14,6 +14,8 @@ var cfg := {dark = false, sounds = true, swap = false, rumble = 60, superkey = t
 var cfg_path := ""
 var first_run := false
 var polling := false
+var chosen_from := {id = "", at = -100000}     # the app that Alt+Tab, as it seemed, went to a page from
+var arrived := {}             # {files, back}: dropped by an app that is just making room
 var backend := ""
 var apps := []
 var by_id := {}
@@ -122,6 +124,7 @@ func _ready() -> void:
 		pages[p] = c
 		add_child(c)
 	resized.connect(layout)
+	get_window().files_dropped.connect(dropped)
 	api(["apps"], func(d):
 		apps = d.get("steam", []) + d.get("apps", [])
 		user = d.get("user", "")
@@ -459,6 +462,28 @@ func back() -> void:
 		sound("back")
 		close_page()
 		go("home")
+
+func dropped(files: PackedStringArray) -> void:
+	# Dragged here from an app: onto the bar below it, or onto an open folder or pocket.
+	var found := Array(files).filter(func(f): return FileAccess.file_exists(f) or DirAccess.dir_exists_absolute(f))
+	if found.is_empty() or not lib.has("files"):
+		return
+	if lib.has(page) and not overlay and chosen_from.id != "" and Time.get_ticks_msec() - chosen_from.at < 10000 and clicked_at < chosen_from.at:
+		# It was no Alt+Tab but the start of this. Never copy into whatever folder happens to be open.
+		lib.files.choose_pocket(found, {back = chosen_from.id})
+	elif page == "files" and not overlay and lib.files.path != Library.POCKETS:
+		lib.files.arrive(found)
+	elif page == "stage" and stage.stage_id != "":
+		arrived = {files = found, back = stage.stage_id}
+		link.cmd("home")              # answered by "home", and then:
+	elif not overlay:
+		lib.files.choose_pocket(found)
+
+func take_in() -> void:
+	if arrived.size():
+		var a := arrived
+		arrived = {}
+		lib.files.choose_pocket(a.files, {back = a.back})
 
 func close_page() -> void:
 	if page == opened:

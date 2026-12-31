@@ -148,7 +148,10 @@
 - 条件に合うフォルダーは1つとして出し、その中身は並べない。フォルダーを入れると付くのはフォルダーだけ、外すときは中身からも外す（でないと中身がばらばらに出てくる）。
 - プロジェクトは複数持てる。`user.tile-home.project` に1行に1つ。
 - 画面では `pocket:` が一覧、`pocket:<id>` が中身という場所として扱う（`library.gd`）。ポケットの中に「ごみ箱に入れる」は出さない。
-- 確認は `/usr/bin/python3 tests/files_backend.py`、`bash tests/sandbox.sh tests/pockets.sh`。
+- ドラッグ（`grab.gd`）: ファイルの上から引くとつかみ、すき間や余白（またはCtrl・Shiftを押しながら）から引くと囲んで選択。つかむと下にポケットが並ぶ（2行まで。入りきらない分はメニューから）。Escか、ポケット以外で離すと何も起きない。
+- ほかのアプリからは、下のバーに落とす（Godotの `files_dropped` → `main.gd` の `dropped`）。ポケットを選ぶと元のアプリに戻る。フォルダーを開いた画面に直接落としたときはコピー。
+- ドラッグでバーに乗っただけでKWinがTile Homeを前に出す。Alt+Tabと区別するため、`shell.js` の `draggedHere` が「今マウスがバーに来たところか」を見る。見分けられなかったときも、コピーはせずポケットを選ぶ画面を出す（`chosen_from`）。
+- 確認は `/usr/bin/python3 tests/files_backend.py`、`bash tests/sandbox.sh tests/pockets.sh`、`tests/drag.sh`。
 
 ## 言語
 

@@ -143,6 +143,20 @@ function endSplit() {
     layout();
 }
 
+// A file dragged from an app onto the bar brings Tile Home forward too, already while it hovers.
+// Scripts cannot see the button, but the pointer has only just come to the bar then.
+let pointerAt = 0;
+workspace.cursorPosChanged.connect(() => { pointerAt = Date.now(); });
+function draggedHere() {
+    if (Date.now() - pointerAt > 1200) return false;
+    const p = workspace.cursorPos;
+    return ![cur, split ? slots[1 - sel] : null].some(w => {
+        if (!w) return false;
+        const g = w.frameGeometry;
+        return p.x >= g.x && p.x < g.x + g.width && p.y >= g.y && p.y < g.y + g.height;
+    });
+}
+
 function raiseStage() {
     // Home goes in front of every app that is not on stage, then the stage on top.
     const h = homeWindow();
@@ -465,7 +479,7 @@ function activated(w) {
             raiseStage();
             workspace.activeWindow = cur;
             // Not when KWin only brought it up because a window, such as a dialog, has closed.
-            if (inside) later(80, () => { if (Date.now() - goneAt > 250) emit({ev: "chosen"}); });
+            if (inside && !draggedHere()) later(80, () => { if (Date.now() - goneAt > 250) emit({ev: "chosen"}); });
         }
         else if (!home) goHome();
     } else if (isApp(w)) {

@@ -291,8 +291,9 @@ def pocket_put(ident, paths, rule=None):
     todo = [x for x in paths if not fits(labels(x), p)]
     if not todo:
         return {"ok": True, "count": len(paths), "failed": 0}
+    was = [[x, attr(x, PROJECT), attr(x, TAGS)] for x in todo]
     r = attributes(todo, p["rules"] if p["all"] else [rule if rule in p["rules"] else p["rules"][0]], [])
-    return {**r, "count": len(paths) - r["failed"]}
+    return {**r, "count": len(paths) - r["failed"], "undo": was}
 
 
 def pocket_take(ident, paths):
