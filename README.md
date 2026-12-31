@@ -97,7 +97,7 @@ Nothing is sent anywhere, except what you search for on the web or send to your 
 
 ## Where it is going
 
-A computer that anyone can use without getting lost, and in the long run a desktop environment of its own: [the vision](docs/VISION.md).
+A computer that anyone can use without getting lost, and in the long run a desktop environment of its own: [the vision](docs/VISION.md). To try it as a session of its own on the login screen: `sudo sh session/register.sh`. "Plasma" stays there too.
 
 ## For developers
 

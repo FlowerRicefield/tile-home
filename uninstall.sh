@@ -26,4 +26,5 @@ if [ "$1" = --all ]; then
 else
 	echo "Kept: ~/.config/tile-home (settings) and ~/.local/share/tile-home-clips (clipboard history). ./uninstall.sh --all removes them."
 fi
+[ ! -e /usr/share/wayland-sessions/tile-home.desktop ] || echo "Still offered on the login screen (it opens an ordinary Plasma now). To remove that:  sudo sh session/register.sh remove"
 echo removed

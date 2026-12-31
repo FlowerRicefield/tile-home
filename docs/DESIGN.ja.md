@@ -120,6 +120,14 @@
 - 聞き返さない。最初（何をするか）と最後（ボタン）だけ読めばわかる文にする
 - 不快を減らし、快を増やす。最後の判断は「さわりたい」と思えるか
 
+## ログイン画面の「Tile Home」
+
+- `sudo sh session/register.sh` で登録、`remove` を付けて取り消し。入れるのは小さな入り口2つだけで、本体はホームの `session.sh`。Tile Homeがなければ普通のPlasmaで始まる。
+- 中身はPlasmaと同じ `startplasma-wayland`。plasmashellの代わりに `tile-home-shell.service` が動く。設定は `$XDG_RUNTIME_DIR` に置き、`session.sh` が動いている間だけ効く（`active` がプロセスまで確かめる）。だから「Plasma」のセッションには影響しない。
+- 1分以内に4回続けて落ちるか、設定から「Plasmaの画面に切り替える」を選ぶと、plasmashellを出す（`ended`）。このセッションで再起動するときは `systemctl --user restart tile-home-shell.service`。
+- KDEの起動画面を閉じるのはplasmashellの役目だったので、代わりに `splash` が閉じる。
+- 確認は `bash tests/clean/login.sh`（ログインからログアウトまで、Dockerの中で）。
+
 ## plasmashellがいないとき
 
 - `backend/standin.py` が、通知の受け取りと、音量・明るさなどの表示を代わりにする。plasmashellがいる間は何もしない。
