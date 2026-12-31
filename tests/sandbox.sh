@@ -29,8 +29,13 @@ REAL=$(cat ~/.config/user-dirs.dirs 2>/dev/null | md5sum)
 type prepare >/dev/null 2>&1; [ -f "${INNER%.sh}.prepare.sh" ] && . "${INNER%.sh}.prepare.sh"
 [ -n "$WELCOME" ] || { mkdir -p $H/.config/tile-home; [ -f $H/.config/tile-home/config.json ] || echo "{}" > $H/.config/tile-home/config.json; }   # not the first start
 [ "$(cat ~/.config/user-dirs.dirs 2>/dev/null | md5sum)" = "$REAL" ] || { echo "FAIL the preparation wrote into the real home"; exit 1; }
-TILE_HOME_LOG=1 ${GODOT:-$HOME/.local/bin/godot} --path . --rendering-driver opengl3 > $T/app.log 2>&1 & G=$!
+# UI=qt runs the scenario with the Qt version (qt/build.sh first).
+[ "$UI" != qt ] || export TILE_HOME_QML=$R/qt TILE_HOME_BACKEND=$R/backend/th.py
+if [ "$UI" = qt ] && [ -z "$GODOT" ]; then TILE_HOME_LOG=1 $R/build/qt/tile-home-qt > $T/app.log 2>&1 & G=$!
+else TILE_HOME_LOG=1 ${GODOT:-$HOME/.local/bin/godot} --path . --rendering-driver opengl3 > $T/app.log 2>&1 & G=$!; fi
 sleep 9
+# Without Tile Home in front the keys would reach whatever KDE opens for them, and that sees the real home.
+if ! kill -0 $G 2>/dev/null; then echo "FAIL Tile Home did not start; nothing was tested"; head -20 $T/app.log; exit 1; fi
 . $INNER
 kill $G 2>/dev/null; sleep 2
-grep -aE "SCRIPT ERROR|Parse Error|USER ERROR" -A3 $T/app.log | head -40
+grep -aE "SCRIPT ERROR|Parse Error|USER ERROR|\.qml:[0-9]+|is not installed|no GLSL" -A3 $T/app.log | head -40

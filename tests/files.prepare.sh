@@ -6,3 +6,4 @@ echo a > $D/メモ.txt; echo b > $D/資料/計画.md; ffmpeg -v error -f lavfi -
 for i in $(seq 1 30); do echo $i > $D/資料/ページ$i.txt; done
 # A name the shell would trip over.
 echo x > "$H/ビデオ/"'a"b $(touch HACKED) `touch HACKED` \n.txt'
+touch -d '-1 minute' $H/ダウンロード/*.*; touch -d '-30 seconds' $H/ダウンロード/メモ.txt; touch $H/ダウンロード/資料        # which is the newest must not depend on the speed of this script

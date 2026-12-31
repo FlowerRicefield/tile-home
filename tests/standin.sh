@@ -28,6 +28,6 @@ time.sleep(1)
 print("notifications", b.request_name("org.freedesktop.Notifications", dbus.bus.NAME_FLAG_DO_NOT_QUEUE), flush=True)
 time.sleep(5)
 E
-sleep 4; is "plasmashell gets both names" "$(paste -sd' ' $T/plasma)" "own name 1 notifications 1"; is "nobody listens meanwhile" "$(pgrep -f "interface='org.kde.osdService'" | wc -l)" ${OTHERS:-0}
+sleep 4; is "plasmashell gets both names" "$(paste -sd' ' $T/plasma)" "own name 1 notifications 1"; is "nobody listens meanwhile" "$(for p in $(pgrep -f "interface='org.kde.osdService'"); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -x "XDG_RUNTIME_DIR=$T/run"; done | wc -l)" ${OTHERS:-0}
 sleep 6; is "and here again after it" "$(busctl --user call $N $P $N GetServerInformation | cut -d'"' -f2)" "Tile Home"
 kill $M; grep -aE "standin|Traceback" -A6 $TILE_HOME_CACHE/shell.log

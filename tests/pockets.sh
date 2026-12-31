@@ -14,5 +14,5 @@ k 16; v wait:1; s p9; k 28; v wait:1.2; s q1; k 106 106; k 45; v wait:.6; s q2; 
 is "taken out" "$(in_it)" 2; is "the file is still there" "$(ls $D/メモ.txt)" "$D/メモ.txt"; is "its attribute is gone" "$(attr $D/メモ.txt)" ""
 v key+29 key+44 key-44 key-29 wait:1.5; is "Ctrl+Z puts it back in" "$(in_it) $(attr $D/メモ.txt)" "3 旅行"; k 45; v wait:.6; dlg 4 2 1.5; is "out once more" "$(in_it)" 2
 # "Move" in a folder and "Put in here" in the pocket: recorded, not moved.
-k 18; v wait:1.2; k 45; v wait:.6; dlg 6 2 .8; k 16; v wait:1; k 28; v wait:1.2; k 45; v wait:.6; s q4
+k 18; v wait:1.2; k 106; v wait:.3; k 45; v wait:.6; dlg 6 2 .8; k 16; v wait:1; k 28; v wait:1.2; k 45; v wait:.6; s q4
 dlg 4 0 1.5; s q5; is "put in by moving" "$(in_it)" 3; is "nothing moved" "$(ls $D | wc -l)" 17
