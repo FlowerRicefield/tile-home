@@ -32,7 +32,7 @@ var band_kept := {}           # chosen before it began
 var grab: Grab
 var grab_at := Vector2.INF    # where a file was pressed; INF while none is
 var grab_item: Item
-var guest := {}               # {back}: files came from this app window, which is shown again afterwards
+var guest := {}               # {back, saved}: files came from this app window, which is shown again afterwards; saved: from the web
 var ticket := 0               # stale listings are dropped
 var keep := ""                # entry to focus after the next listing
 var viewer: Item
@@ -620,8 +620,14 @@ func see_off(told := "") -> void:
 	# Files dropped by an app: back to that app, which the message has to lie above.
 	if guest.is_empty():
 		return
-	var id: String = guest.back
+	var id: String = guest.get("back", "")
+	if told == "" and guest.get("saved", false):
+		told = L.t("「ダウンロード」に保存しました")
 	guest = {}
+	if id == "":
+		if told != "":
+			m.toast(told)
+		return
 	if told != "":
 		m.link.cmd("tell:" + told)
 	m.switch_to(id)
@@ -846,7 +852,7 @@ func call_files(args: Array, op: String, focus: String) -> void:
 			back = call_files.bind(["files", "restore", JSON.stringify({pairs = way})], "restore", "")
 		elif way.size() and op in ["take", "put"]:
 			back = call_files.bind(["files", "relabel", JSON.stringify({was = way})], "relabel", way[0][0])
-		if op == "put" and guest.size():
+		if op == "put" and guest.get("back", "") != "":
 			see_off(t)
 			return
 		m.toast(t, "note" if int(d.get("failed", 0)) > 0 else "done", back)

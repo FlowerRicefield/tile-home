@@ -424,6 +424,11 @@ function guardHome(h) {
     // Home is the floor everything stands on; only the "desktop" button puts it away.
     if (tracked[id(h)]) return;
     tracked[id(h)] = true;
+    // While something is dragged over the bar KWin raises home by itself, again and again.
+    h.stackingOrderChanged.connect(() => {
+        if (home || paused || !cur || cur.deleted || h.stackingOrder < cur.stackingOrder) return;
+        later(20, () => { if (!home && !paused && cur && !cur.deleted && h.stackingOrder > cur.stackingOrder) raiseStage(); });
+    });
     h.minimizedChanged.connect(() => { if (!paused && h.minimized) { h.minimized = false; if (home) goHome(); else raiseStage(); } });
 }
 

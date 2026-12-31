@@ -150,6 +150,8 @@
 - 画面では `pocket:` が一覧、`pocket:<id>` が中身という場所として扱う（`library.gd`）。ポケットの中に「ごみ箱に入れる」は出さない。
 - ドラッグ（`grab.gd`）: ファイルの上から引くとつかみ、すき間や余白（またはCtrl・Shiftを押しながら）から引くと囲んで選択。つかむと下にポケットが並ぶ（2行まで。入りきらない分はメニューから）。Escか、ポケット以外で離すと何も起きない。
 - ほかのアプリからは、下のバーに落とす（Godotの `files_dropped` → `main.gd` の `dropped`）。ポケットを選ぶと元のアプリに戻る。フォルダーを開いた画面に直接落としたときはコピー。
+- ブラウザーから届くのは画像のURLだけ。`backend/fetch.py` が「ダウンロード」に保存してから、ポケットを選ぶ。httpとhttpsだけ、300MB・90秒まで。ページ（HTML）は断る。ブラウザーのログインは使えないので、断られたらブラウザーで保存してもらう。保存中にほかのことを始めていたら、画面は変えずにお知らせだけ出す。確認は `python3 tests/fetch.py`、`bash tests/sandbox.sh tests/web.sh`（Firefoxを使う）。
+- ドラッグ中はKWinが何度もTile Homeを前に出す。アプリを使っている間にホームがその前に出たら、`shell.js` の `guardHome` がすぐ戻す（`stackingOrderChanged`）。
 - ドラッグでバーに乗っただけでKWinがTile Homeを前に出す。Alt+Tabと区別するため、`shell.js` の `draggedHere` が「今マウスがバーに来たところか」を見る。見分けられなかったときも、コピーはせずポケットを選ぶ画面を出す（`chosen_from`）。
 - 確認は `/usr/bin/python3 tests/files_backend.py`、`bash tests/sandbox.sh tests/pockets.sh`、`tests/drag.sh`。
 

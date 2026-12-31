@@ -414,5 +414,13 @@
 "画面を出せないアプリです": "This app has no window to show",
 "ほかの操作（%s）": "More (%s)",
 "%d個を元に戻しました": "%d items put back",
-"ポケットに落とすと入ります。ファイルは元の場所のままです": "Drop on a pocket to put it in. The file stays where it is"
+"ポケットに落とすと入ります。ファイルは元の場所のままです": "Drop on a pocket to put it in. The file stays where it is",
+"保存しています…": "Saving…",
+"「ダウンロード」に保存しました": "Saved to Downloads",
+"これは保存できません。ブラウザーで保存してから入れてください": "This cannot be saved. Save it in the browser, then put it in",
+"画像ではなく、ページへのリンクでした。画像を開いてから落としてください": "That was a link to a page, not a picture. Open the picture, then drag it",
+"大きすぎます。ブラウザーで保存してから入れてください": "Too large. Save it in the browser, then put it in",
+"サイトに断られました。ブラウザーで保存してから入れてください": "The site refused. Save it in the browser, then put it in",
+"画像が見つかりませんでした。ブラウザーで保存してから入れてください": "Picture not found. Save it in the browser, then put it in",
+"保存できませんでした。ネットワークを確かめてください": "Could not save it. Check the network"
 }

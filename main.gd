@@ -466,24 +466,55 @@ func back() -> void:
 func dropped(files: PackedStringArray) -> void:
 	# Dragged here from an app: onto the bar below it, or onto an open folder or pocket.
 	var found := Array(files).filter(func(f): return FileAccess.file_exists(f) or DirAccess.dir_exists_absolute(f))
-	if found.is_empty() or not lib.has("files"):
+	var urls := Array(files).filter(func(f): return f.contains(":") and not f in found and not f.begins_with("/"))
+	if not lib.has("files") or found.is_empty() and urls.is_empty():
 		return
+	var from := ""
 	if lib.has(page) and not overlay and chosen_from.id != "" and Time.get_ticks_msec() - chosen_from.at < 10000 and clicked_at < chosen_from.at:
-		# It was no Alt+Tab but the start of this. Never copy into whatever folder happens to be open.
-		lib.files.choose_pocket(found, {back = chosen_from.id})
-	elif page == "files" and not overlay and lib.files.path != Library.POCKETS:
-		lib.files.arrive(found)
-	elif page == "stage" and stage.stage_id != "":
-		arrived = {files = found, back = stage.stage_id}
+		from = chosen_from.id         # it was no Alt+Tab but the start of this
+	elif page == "stage":
+		from = stage.stage_id
+	if urls.is_empty():
+		take_drop(found, from, false)
+		return
+	# A browser hands over only the address of a picture.
+	var here := page
+	report(L.t("保存しています…"), "busy")
+	api(["files", "fetch", JSON.stringify({urls = urls})], func(d):
+		found.append_array(d.get("paths", []))
+		if found.is_empty():
+			report(d.get("error", L.t("うまくいきませんでした。もう一度試してください")), "error")
+		elif page != here or overlay or here == "stage" and stage.stage_id != from:
+			report(L.t("「ダウンロード」に保存しました"))      # busy with something else by now
+		else:
+			if int(d.get("failed", 0)) > 0:
+				report(L.t("（%d個はできませんでした）") % d.failed, "note")
+			take_drop(found, from, true))
+
+func take_drop(found: Array, from: String, saved: bool) -> void:
+	if page == "stage" and from != "":
+		arrived = {files = found, from = {back = from, saved = saved}}
 		link.cmd("home")              # answered by "home", and then:
-	elif not overlay:
-		lib.files.choose_pocket(found)
+	elif overlay:
+		return
+	elif from == "" and page == "files" and lib.files.path != Library.POCKETS and (not saved or lib.files.in_pocket(lib.files.path)):
+		lib.files.arrive(found)
+	else:
+		# Never copy into whatever folder happens to be open.
+		lib.files.choose_pocket(found, {back = from, saved = saved})
+
+func report(t: String, sort := "done") -> void:
+	# Where it can be seen: above the app in front, or on the page.
+	if page == "stage":
+		link.cmd("tell:" + t)
+	else:
+		toast(t, sort)
 
 func take_in() -> void:
 	if arrived.size():
 		var a := arrived
 		arrived = {}
-		lib.files.choose_pocket(a.files, {back = a.back})
+		lib.files.choose_pocket(a.files, a.from)
 
 func close_page() -> void:
 	if page == opened:

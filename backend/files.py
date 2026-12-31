@@ -490,6 +490,9 @@ def many(op, a):
             return pocket_put(a["id"], a["paths"], a.get("rule"))
         if op == "take":
             return pocket_take(a["id"], a["paths"])
+        if op == "fetch":
+            import fetch
+            return fetch.fetch(a["urls"])
         if op == "restore":
             return restore(a["pairs"])
         if op == "relabel":
