@@ -458,7 +458,7 @@ def tray_answer(what, key, i):
 
 def dark():
     try:
-        with open(os.path.join(th.HOME, ".config/tile-home/config.json")) as f:
+        with open(os.path.join(find.HOME, ".config/tile-home/config.json")) as f:
             return bool(json.load(f).get("dark"))
     except Exception:
         return False

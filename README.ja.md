@@ -98,5 +98,6 @@ bash tests/sandbox.sh tests/windows.sh
 ## ライセンス
 
 [MIT](LICENSE)。フォントのLINE Seed JPは © LY Corporation、[SIL Open Font License](fonts/OFL.txt) です。
+画像に写っている写真や絵はKDE Plasmaの壁紙です（CC BY-SA 4.0）。
 
 個人のプロジェクトで、KDE、任天堂、Valve、LY Corporationとは関係ありません。

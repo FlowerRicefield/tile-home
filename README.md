@@ -98,5 +98,6 @@ bash tests/sandbox.sh tests/windows.sh
 ## License
 
 [MIT](LICENSE). The font LINE Seed JP is © LY Corporation, under the [SIL Open Font License](fonts/OFL.txt).
+The pictures in the screenshots are KDE Plasma wallpapers (CC BY-SA 4.0).
 
 Tile Home is a personal project, not connected with KDE, Nintendo, Valve or LY Corporation.
