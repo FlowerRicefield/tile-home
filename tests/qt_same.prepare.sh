@@ -1,0 +1,1 @@
+mkdir -p $H/.config/tile-home; echo "{\"theme\":\"${THEME:-standard}\",\"accent\":\"blue\",\"dark\":${DARK:-false},\"pins\":[\"org.kde.kwrite.desktop\",\"org.kde.kcalc.desktop\",\"org.kde.dolphin.desktop\",\"org.kde.konsole.desktop\",\"org.kde.ark.desktop\",\"org.kde.kate.desktop\",\"firefox.desktop\"]}" > $H/.config/tile-home/config.json

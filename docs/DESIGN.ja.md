@@ -128,6 +128,12 @@
 - KDEの起動画面を閉じるのはplasmashellの役目だったので、代わりに `splash` が閉じる。
 - 確認は `bash tests/clean/login.sh`（ログインからログアウトまで、Dockerの中で）。
 
+## Qt版のホーム画面（試作）
+
+- `qt/home.qml` は、大きさ、色、動きの計算を `home.gd`、`item.gd`、`main.gd` からそのまま写したもの。どちらかを変えたら、もう一方も合わせる。
+- 影、枠、表紙、ぼかしは `qt/shaders/` にある。変えたら `sh qt/shaders/build.sh`（qt6-shadertoolsが必要）。
+- 今の画面との差は、`bash tests/sandbox.sh tests/qt_same.sh` のあと `python3 tests/qt_same.py 出力フォルダー` で測れる。残る差は文字と丸の縁だけで、全体の1%前後。
+
 ## plasmashellがいないとき
 
 - `backend/standin.py` が、通知の受け取りと、音量・明るさなどの表示を代わりにする。plasmashellがいる間は何もしない。
